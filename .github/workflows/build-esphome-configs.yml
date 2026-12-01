@@ -1,0 +1,113 @@
+name: Build ESPHome Configs
+
+# Two stages, both over the same matrix of board configs:
+#   validate - expands the packages and checks the merged config.
+#              Seconds per config, so a typo in a package is
+#              reported before any toolchain is downloaded.
+#   build    - full compile in the official ESPHome container.
+#              Only runs once every config validates, because a
+#              broken shared package would otherwise fail every
+#              matrix entry in parallel and take ~15 minutes to
+#              say so.
+#
+# Board configs are firmware/esphome/<board>/<config>.yaml.
+# Everything in firmware/esphome/packages/ is a building block that
+# is not a valid config on its own, and firmware/esphome/legacy/
+# holds superseded configs kept for reference - both are skipped.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'firmware/esphome/**'
+      - '.github/workflows/build-esphome-configs.yml'
+  pull_request:
+    paths:
+      - 'firmware/esphome/**'
+      - '.github/workflows/build-esphome-configs.yml'
+  workflow_dispatch:
+
+jobs:
+  prepare:
+    name: Prepare Build Matrix
+    runs-on: ubuntu-latest
+    outputs:
+      configs: ${{ steps.find-configs.outputs.configs }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find ESPHome configs
+        id: find-configs
+        run: |
+          # Paths are emitted relative to firmware/esphome, because
+          # that directory is what gets mounted as /config below.
+          configs=$(cd firmware/esphome && find . -mindepth 2 -maxdepth 2 -name '*.yaml' -type f -not -path './.*' \
+            | grep -v '/packages/' \
+            | grep -v '/legacy/' \
+            | grep -v 'secrets.yaml' \
+            | sed 's|^\./||' \
+            | sort \
+            | jq -R -s -c 'split("\n")[:-1]')
+          echo "configs=$configs" >> $GITHUB_OUTPUT
+          echo "Found configs:"
+          echo "$configs" | jq -r '.[]'
+
+  validate:
+    name: Validate ${{ matrix.config }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        config: ${{ fromJson(needs.prepare.outputs.configs) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Provide secrets for the config check
+        # The configs reference !secret, so validation needs the keys
+        # to exist - the example values are fine, nothing connects.
+        run: cp firmware/esphome/secrets.yaml.example firmware/esphome/secrets.yaml
+
+      - name: Validate config
+        # The whole firmware/esphome tree is mounted, not just the
+        # board directory, because the configs include their packages
+        # by relative path (../packages/...) and resolve secrets.yaml
+        # through the symlink in each board directory.
+        run: |
+          docker run --rm \
+            -v "${{ github.workspace }}/firmware/esphome:/config" \
+            esphome/esphome:latest \
+            config "/config/${{ matrix.config }}"
+
+  build:
+    name: Build ${{ matrix.config }}
+    needs: [prepare, validate]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        config: ${{ fromJson(needs.prepare.outputs.configs) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache ESPHome build
+        uses: actions/cache@v4
+        with:
+          path: .esphome-cache
+          key: esphome-${{ hashFiles('firmware/esphome/packages/**') }}-${{ matrix.config }}
+          restore-keys: |
+            esphome-${{ hashFiles('firmware/esphome/packages/**') }}-
+            esphome-
+
+      - name: Provide secrets for the build
+        run: cp firmware/esphome/secrets.yaml.example firmware/esphome/secrets.yaml
+
+      - name: Compile config
+        run: |
+          docker run --rm \
+            -v "${{ github.workspace }}/firmware/esphome:/config" \
+            -v "${{ github.workspace }}/.esphome-cache:/cache" \
+            -e PLATFORMIO_BUILD_CACHE_DIR=/cache/.pio-cache \
+            esphome/esphome:latest \
+            compile "/config/${{ matrix.config }}"

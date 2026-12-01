@@ -1,3 +1,12 @@
 **/.DS_Store
 firmware/esp32-soundboard/sdcard-src
 
+# ESPHome
+# secrets.yaml holds Wi-Fi and OTA credentials - secrets.yaml.example
+# is the template that is tracked instead. The per-board symlinks that
+# point at it are tracked (they are what lets `esphome` find it from a
+# board directory), so only the file itself is ignored here.
+firmware/esphome/secrets.yaml
+firmware/esphome/.venv/
+firmware/esphome/*/.esphome/
+.esphome-cache/

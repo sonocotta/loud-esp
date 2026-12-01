@@ -1,0 +1,153 @@
+# ============================================================
+# Loud-ESP (full size) - Sendspin player
+# ============================================================
+# ESP32-WROVER + dual MAX98357A I2S DACs, ILI9341 TFT connector,
+# XPT2046 touch, SD card socket, IR receiver and a single RGB LED.
+# Runs the Sendspin player, so Music Assistant can drive it as a
+# synchronized multi-room speaker.
+#
+# Board-specific pins live in the substitutions below, everything
+# else comes from ../packages. Optional hardware is picked by the
+# feature toggles: a toggle that is not "true" (case-insensitive)
+# resolves its package path to packages/empty.yaml, so the feature
+# is not merged at all - it claims no GPIO and costs no flash.
+#
+# Hardware: hardware/loud-esp/rev-f (and rev-h, see the pin notes)
+# ============================================================
+
+substitutions:
+  name: loud-esp
+  friendly_name: Loud-ESP
+
+  # PSRAM on the classic ESP32 is too slow to hold audio task
+  # stacks; keep them in internal RAM.
+  task_stack_in_psram: "false"
+
+  # ===== Optional Hardware Feature Toggles =====
+  enable_led: "true"       # WS2812 RGB LED on rgb_led_pin
+  enable_ir: "true"        # IR receiver on GPIO00
+  enable_display: "true"   # ILI9341 TFT - turn this off when no panel
+                           # is plugged into the TFT connector, so the
+                           # SPI writes and the redraw do not compete
+                           # with the audio pipeline for CPU
+  enable_touch: "false"    # XPT2046 touch controller - logs touches
+                           # only, there is no on-device UI yet
+  enable_battery: "false"  # battery ADC - verify the divider first,
+                           # see packages/monitoring-battery.yaml
+
+  # ===== Board-Specific Pinouts =====
+  # I2S audio (dual MAX98357A)
+  i2s_lrclk_pin: GPIO25
+  i2s_bclk_pin: GPIO26
+  i2s_dout_pin: GPIO22
+
+  # RGB LED
+  rgb_led_pin: GPIO33
+  num_leds: "1"
+
+  # IR receiver. Shares the BOOT/FLASH strapping pin, which is
+  # sampled only at reset, so it is free to carry IR afterwards.
+  ir_rx_pin: GPIO00
+
+  # SPI bus (TFT, touch controller, SD card socket)
+  spi_clk_pin: GPIO18
+  spi_mosi_pin: GPIO23
+  spi_miso_pin: GPIO19
+
+  # TFT. rev H moved DC to GPIO21 and left GPIO32 driving only the
+  # backlight; on rev F GPIO32 is RESET/LED as configured here.
+  display_cs_pin: GPIO05
+  display_dc_pin: GPIO04
+  display_reset_pin: GPIO32
+
+  # Touch controller. CS is GPIO02 on rev F, GPIO27 on rev H.
+  touch_cs_pin: GPIO02
+  touch_irq_pin: GPIO21
+
+  # Battery sense divider (input-only ADC1 pad).
+  battery_adc_pin: GPIO34
+  battery_divider_ratio: "2.0"
+
+  # Sendspin on the classic ESP32: a smaller HTTP buffer, because
+  # the internal heap has to cover the Wi-Fi driver's DMA buffers
+  # and the FLAC decoder as well.
+  media_source_buffer_size: 100000
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  min_version: 2026.11.0
+  name_add_mac_suffix: false
+
+esp32:
+  id: esp32_id
+  variant: esp32
+  flash_size: 16MB
+  flash_mode: dio
+  cpu_frequency: 240MHz
+  framework:
+    type: esp-idf
+    version: recommended
+    advanced:
+      # Keep only the generic SPI flash driver - safe in dio mode,
+      # where it handles any chip, and it frees ~1KB of IRAM per
+      # vendor driver that would otherwise be linked in unused.
+      flash_chip: generic
+      # Requires ESP32 chip revision 3 silicon, which every board
+      # from rev D on carries. Drop both lines if the image has to
+      # boot on an older module.
+      minimum_chip_revision: "3.1"
+      sram1_as_iram: true
+    sdkconfig_options:
+      CONFIG_SPIRAM_RODATA: "y"
+      CONFIG_SPIRAM_FETCH_INSTRUCTIONS: "y"
+      CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC: "y"
+      CONFIG_MBEDTLS_SSL_PROTO_TLS1_3: "y"
+
+logger:
+  level: DEBUG
+  initial_level: INFO
+
+api:
+  # Don't reboot when no Home Assistant client is connected: a
+  # player used only with Music Assistant never has one.
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+    id: ota_esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+psram:
+  speed: 80MHz
+
+network:
+  enable_ipv6: true
+
+# ===== Packages =====
+packages:
+  audio: !include ../packages/audio.yaml
+
+  # Sendspin itself. The default build drives the RGB LED from the
+  # playback handlers, which needs light.yaml's `rgb_front_led` at
+  # compile time, so a board without the LED takes the no-light twin.
+  sendspin: !include ../packages/${ 'sendspin' if enable_led|string|lower == 'true' else 'sendspin-no-light' }.yaml
+  sendspin_esp32: !include ../packages/sendspin-addon-esp32.yaml
+
+  led: !include ../packages/${ 'light' if enable_led|string|lower == 'true' else 'empty' }.yaml
+  ir: !include ../packages/${ 'ir-receiver' if enable_ir|string|lower == 'true' else 'empty' }.yaml
+
+  # SPI bus: declared once, shared by the TFT, the touch controller
+  # and the SD card socket. Only pulled in when something needs it.
+  spi: !include ../packages/${ 'spi' if (enable_display|string|lower == 'true' or enable_touch|string|lower == 'true') else 'empty' }.yaml
+  display: !include ../packages/${ 'display-tft' if enable_display|string|lower == 'true' else 'empty' }.yaml
+  touch: !include ../packages/${ 'touchscreen-xpt2046' if enable_touch|string|lower == 'true' else 'empty' }.yaml
+
+  battery: !include ../packages/${ 'monitoring-battery' if enable_battery|string|lower == 'true' else 'empty' }.yaml
+
+  monitoring: !include ../packages/monitoring.yaml
+  monitoring_wifi: !include ../packages/monitoring-wifi.yaml

@@ -1,0 +1,110 @@
+# ============================================================
+# Light - Ambient effects for the RGB LED bar
+# ============================================================
+# Four ambient effects for the 12-LED bar of the RFID Edition:
+# thunder, ocean, forest and summer. They are registered as
+# regular ESPHome light effects, so Home Assistant shows them in
+# the light's effect dropdown and only one can run at a time -
+# switching effect or turning the light off stops the previous
+# one. (The config this replaced hand-rolled that exclusion with
+# four 0..10 "strength" numbers that zeroed each other; the
+# effect selector does the same job, so a single shared
+# "Ambient Strength" knob is all that is left.)
+#
+# Dependencies: light.yaml (defines rgb_front_led)
+# Optional substitutions:
+#   - ambient_strength_initial (default 5, range 0..10)
+# ============================================================
+
+substitutions:
+  ambient_strength_initial: "5"
+
+number:
+  - platform: template
+    id: ambient_strength
+    name: "Ambient Strength"
+    icon: mdi:weather-partly-lightning
+    entity_category: config
+    optimistic: true
+    min_value: 0
+    max_value: 10
+    step: 1
+    restore_value: true
+    initial_value: ${ambient_strength_initial}
+
+light:
+  - id: !extend rgb_front_led
+    effects:
+      # Thunder - white flashes across the whole bar. Strength sets
+      # how often a new flash sequence is rolled, not how bright it is.
+      - addressable_lambda:
+          name: Thunder
+          update_interval: 50ms
+          lambda: |-
+            static int flashes = 0;
+            static uint32_t last_event = 0;
+            static bool active = false;
+            const uint32_t now = millis();
+            const int strength = (int) id(ambient_strength).state;
+
+            if (!active && strength > 0) {
+              // Roll for a new thunder sequence; strength is the
+              // chance in percent per 50ms tick.
+              if (random_uint32() % 100 < (uint32_t) strength) {
+                flashes = 3 + (random_uint32() % 5);  // 3-7 flashes
+                active = true;
+              }
+            }
+
+            if (active) {
+              if (flashes > 0) {
+                if (now - last_event > 100 + random_uint32() % 200) {
+                  it.all() = Color::WHITE;
+                  last_event = now;
+                  flashes--;
+                } else {
+                  it.all().fade_to_black(80);  // fade between flashes
+                }
+              } else {
+                active = false;
+              }
+            } else {
+              it.all().fade_to_black(40);
+            }
+
+      # Ocean - slow blue waves travelling along the bar.
+      - addressable_lambda:
+          name: Ocean
+          update_interval: 80ms
+          lambda: |-
+            const float strength = id(ambient_strength).state / 10.0f;
+            for (int i = 0; i < it.size(); i++) {
+              const float wave = sinf((millis() / 1000.0f) + i * 0.4f);
+              const int blue = (int) (strength * (80 + 50 * wave));
+              it[i] = Color(0, 0, clamp(blue, 0, 255));
+            }
+
+      # Forest - faster green waves.
+      - addressable_lambda:
+          name: Forest
+          update_interval: 60ms
+          lambda: |-
+            const float strength = id(ambient_strength).state / 10.0f;
+            for (int i = 0; i < it.size(); i++) {
+              const float wave = sinf((millis() / 400.0f) + i * 0.6f);
+              const int green = (int) (strength * (100 + 80 * wave));
+              it[i] = Color(0, clamp(green, 0, 255), 0);
+            }
+
+      # Summer - very slow yellow/orange swell.
+      - addressable_lambda:
+          name: Summer
+          update_interval: 120ms
+          lambda: |-
+            const float strength = id(ambient_strength).state / 10.0f;
+            for (int i = 0; i < it.size(); i++) {
+              const float wave = sinf((millis() / 2500.0f) + i * 0.3f);
+              const int red = (int) (strength * (150 + 50 * wave));
+              const int green = (int) (strength * (100 + 30 * wave));
+              it[i] = Color(clamp(red, 0, 255), clamp(green, 0, 255), 0);
+            }

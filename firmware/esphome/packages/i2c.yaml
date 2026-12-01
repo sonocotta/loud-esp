@@ -1,0 +1,27 @@
+# ============================================================
+# I2C - Shared I2C bus
+# ============================================================
+# The bus the PCA9555 GPIO expander hangs off. Declared once here
+# so several I2C devices can share it.
+#
+# `scan: true` is deliberate: it costs one sweep at boot and logs
+# every device it finds with its address, which is how you confirm
+# the expander's address strapping without a logic analyser. Look
+# for "Found i2c device at address 0x20" in the boot log.
+#
+# Requires substitutions:
+#   - i2c_sda_pin
+#   - i2c_scl_pin
+# Optional substitutions:
+#   - i2c_frequency (default 400kHz)
+# ============================================================
+
+substitutions:
+  i2c_frequency: 400kHz
+
+i2c:
+  - id: i2c_bus
+    sda: ${i2c_sda_pin}
+    scl: ${i2c_scl_pin}
+    frequency: ${i2c_frequency}
+    scan: true

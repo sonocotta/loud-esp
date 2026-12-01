@@ -1,0 +1,360 @@
+substitutions:
+  name: esphome-web-e11dd0
+  friendly_name: espuino-03
+
+esphome:
+  name: "${name}"  
+  friendly_name: "${friendly_name}"
+  min_version: 2025.5.0
+  name_add_mac_suffix: false
+  on_boot: 
+    then:
+      - switch.turn_on: speaker_switch
+
+esp32:
+  board: mhetesp32minikit
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+    version: recommended
+    sdkconfig_options:
+      CONFIG_BT_ALLOCATION_FROM_SPIRAM_FIRST: "y"
+      CONFIG_BT_BLE_DYNAMIC_ENV_MEMORY: "y"
+
+      CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC: "y"
+      CONFIG_MBEDTLS_SSL_PROTO_TLS1_3: "y"  # TLS1.3 support isn't enabled by default in IDF 5.1.5
+
+# Enable logging
+logger:
+  level: DEBUG
+  
+# Enable Home Assistant API
+api:
+
+# Allow Over-The-Air updates
+ota:
+  platform: esphome
+  password: !secret esphome_ota_password
+
+wifi:
+  ssid: !secret esphome_wifi_ssid
+  password: !secret esphome_wifi_password
+  ap:
+    ssid: "$name Hotspot"
+    password: !secret esphome_ap_password
+
+captive_portal:
+
+psram:
+  speed: 80MHz
+
+external_components:
+  - source: github://c-MM/esphome-snapclient
+    components: [ snapclient ]
+    refresh: 0s
+
+light:
+  - platform: esp32_rmt_led_strip
+    id: rgb_front_led
+    name: "${friendly_name} LED"
+    rgb_order: GRB
+    pin: GPIO33
+    num_leds: 12
+    chipset: ws2812
+    default_transition_length: 0s
+    effects:
+      # ⚡ Thunder effect (white flashes across all LEDs)
+      - addressable_lambda:
+          name: Thunder Effect
+          update_interval: 50ms
+          lambda: |-
+            static int flashes = 0;
+            static unsigned long last_event = 0;
+            static bool active = false;
+            auto now = millis();
+
+            if (!active && id(thunder_strength).state > 0) {
+              // start new thunder sequence randomly
+              if (random_uint32() % 100 < id(thunder_strength).state) {
+                flashes = 3 + (random_uint32() % 5);  // 3–7 flashes
+                active = true;
+              }
+            }
+
+            if (active) {
+              if (flashes > 0) {
+                if (now - last_event > 100 + random_uint32() % 200) {
+                  it.all() = Color::WHITE;
+                  last_event = now;
+                  flashes--;
+                } else {
+                  it.all().fade_to_black(80); // fade between flashes
+                }
+              } else {
+                active = false;
+              }
+            } else {
+              // idle
+              it.all().fade_to_black(40);
+            }
+
+      # 🌊 Ocean effect (blue waves)
+      - addressable_lambda:
+          name: Ocean Effect
+          update_interval: 80ms
+          lambda: |-
+            float strength = id(ocean_strength).state / 10.0f;
+            for (int i = 0; i < it.size(); i++) {
+              float wave = sinf((millis() / 1000.0f) + i * 0.4f);
+              int brightness = (int)(strength * (80 + 50 * wave));
+              it[i] = ESPColor(0, 0, brightness);
+            }
+
+      # 🌳 Forest effect (green faster waves)
+      - addressable_lambda:
+          name: Forest Effect
+          update_interval: 60ms
+          lambda: |-
+            float strength = id(forest_strength).state / 10.0f;
+            for (int i = 0; i < it.size(); i++) {
+              float wave = sinf((millis() / 400.0f) + i * 0.6f);
+              int brightness = (int)(strength * (100 + 80 * wave));
+              it[i] = ESPColor(0, brightness, 0);
+            }
+
+      # ☀️ Summer effect (yellow/orange slower waves)
+      - addressable_lambda:
+          name: Summer Effect
+          update_interval: 120ms
+          lambda: |-
+            float strength = id(summer_strength).state / 10.0f;
+            for (int i = 0; i < it.size(); i++) {
+              float wave = sinf((millis() / 2500.0f) + i * 0.3f);
+              int r = (int)(strength * (150 + 50 * wave));
+              int g = (int)(strength * (100 + 30 * wave));
+              it[i] = ESPColor(r, g, 0);
+            }
+
+
+# sensor:
+#   - platform: adc
+#     pin: GPIO36
+#     name: "Battery Voltage"
+#     update_interval: 60s
+#     attenuation: auto
+#     filters:
+#       - multiply: 3
+  
+#   - platform: rotary_encoder
+#     name: "Rotary Encoder"
+#     pin_a: GPIO34
+#     pin_b: GPIO35
+#     on_clockwise:
+#       - logger.log: "Rotary Turned Clockwise"
+#     on_anticlockwise:
+#       - logger.log: "Rotary Turned Anticlockwise"
+    
+button:
+  - platform: restart
+    name: "Device Restart"
+
+# i2c:
+#   sda: GPIO21
+#   scl: GPIO27
+#   frequency: 400kHz
+#   scan: True
+
+switch:
+  - platform: gpio
+    id: speaker_switch
+    icon: "mdi:speaker"
+    pin:
+      number: GPIO13
+
+spi:
+    clk_pin: GPIO18
+    mosi_pin: GPIO23
+    miso_pin: GPIO19
+
+rc522_spi:
+  cs_pin: GPIO05
+  on_tag:
+    then:
+      - homeassistant.tag_scanned: !lambda 'return x;'
+
+# binary_sensor:
+#   - platform: rc522
+#     uid: 7B-01-1B-06
+#     name: "White Card Tag"
+  
+#   - platform: rc522
+#     uid: ED-5E-0D-06
+#     name: "Blue Tag 1"
+  
+#   - platform: rc522
+#     uid: 76-62-CA-F7
+#     name: "Blue Tag 2"
+  
+#   - platform: rc522
+#     uid: 04-F1-2E-FA-D9-1F-90
+#     name: "Bergamo 1"
+  
+#   - platform: rc522
+#     uid: 04-4D-77-B2-66-1B-94
+#     name: "Bergamo 2"
+  
+#   - platform: gpio
+#     pin: GPIO12
+#     name: "External Power"
+#     device_class: battery
+    
+#   - platform: gpio
+#     pin: GPIO39
+#     name: "Battery Charging"
+#     device_class: battery
+
+remote_receiver:
+  pin: 
+    number: GPIO04
+    inverted: true
+    mode:
+      input: true
+  dump: all
+
+i2s_audio:
+  i2s_lrclk_pin: GPIO25
+  i2s_bclk_pin: GPIO26
+
+# media_player:
+#   - platform: i2s_audio
+#     name: $friendly_name
+#     id: loudesp32
+#     dac_type: external
+#     i2s_dout_pin: GPIO22
+#     mode: stereo
+#     on_announcement:
+#       - logger.log: "Announcement started"
+#       - switch.turn_on:
+#           id: speaker_switch
+#     on_play:
+#       - logger.log: "Playback started"
+#       - switch.turn_on:
+#           id: speaker_switch 
+#     on_pause:
+#       - logger.log: "Playback paused"
+#     on_idle:
+#       - logger.log: "Playback ended"
+#       - switch.turn_off:
+#           id: speaker_switch
+
+snapclient:
+  hostname: 192.168.1.49
+  name: $friendly_name
+  #mute_pin: GPIO17
+  i2s_dout_pin: GPIO22
+
+# --- NUMBERS (EFFECT CONTROLS) ---
+number:
+  - platform: template
+    name: "Thunder Strength"
+    id: thunder_strength
+    optimistic: true
+    min_value: 0
+    max_value: 10
+    step: 1
+    restore_value: true
+    initial_value: 0
+    set_action:
+      - lambda: |-
+          int new_strength = (int)x;
+          if (new_strength > 0) {
+            // disable all ambient effects
+            if ((int)id(ocean_strength).state > 0) {
+              id(ocean_strength).publish_state(0);
+            }
+            if ((int)id(forest_strength).state > 0) {
+              id(forest_strength).publish_state(0);
+            }
+            if ((int)id(summer_strength).state > 0) {
+              id(summer_strength).publish_state(0);
+            }
+          }
+          id(thunder_strength).publish_state(new_strength);
+
+  - platform: template
+    name: "Ocean Strength"
+    id: ocean_strength
+    optimistic: true
+    min_value: 0
+    max_value: 10
+    step: 1
+    restore_value: true
+    initial_value: 0
+    set_action:
+      - lambda: |-
+          int new_strength = (int)x;
+          if (new_strength > 0) {
+            // disable thunder + other ambient effects
+            if ((int)id(thunder_strength).state > 0) {
+              id(thunder_strength).publish_state(0);
+            }
+            if ((int)id(forest_strength).state > 0) {
+              id(forest_strength).publish_state(0);
+            }
+            if ((int)id(summer_strength).state > 0) {
+              id(summer_strength).publish_state(0);
+            }
+          }
+          id(ocean_strength).publish_state(new_strength);
+
+  - platform: template
+    name: "Forest Strength"
+    id: forest_strength
+    optimistic: true
+    min_value: 0
+    max_value: 10
+    step: 1
+    restore_value: true
+    initial_value: 0
+    set_action:
+      - lambda: |-
+          int new_strength = (int)x;
+          if (new_strength > 0) {
+            // disable thunder + other ambient effects
+            if ((int)id(thunder_strength).state > 0) {
+              id(thunder_strength).publish_state(0);
+            }
+            if ((int)id(ocean_strength).state > 0) {
+              id(ocean_strength).publish_state(0);
+            }
+            if ((int)id(summer_strength).state > 0) {
+              id(summer_strength).publish_state(0);
+            }
+          }
+          id(forest_strength).publish_state(new_strength);
+
+  - platform: template
+    name: "Summer Strength"
+    id: summer_strength
+    optimistic: true
+    min_value: 0
+    max_value: 10
+    step: 1
+    restore_value: true
+    initial_value: 0
+    set_action:
+      - lambda: |-
+          int new_strength = (int)x;
+          if (new_strength > 0) {
+            // disable thunder + other ambient effects
+            if ((int)id(thunder_strength).state > 0) {
+              id(thunder_strength).publish_state(0);
+            }
+            if ((int)id(ocean_strength).state > 0) {
+              id(ocean_strength).publish_state(0);
+            }
+            if ((int)id(forest_strength).state > 0) {
+              id(forest_strength).publish_state(0);
+            }
+          }
+          id(summer_strength).publish_state(new_strength);

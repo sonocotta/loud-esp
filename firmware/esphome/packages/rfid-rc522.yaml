@@ -1,0 +1,52 @@
+# ============================================================
+# RFID - RC522 tag reader (SPI)
+# ============================================================
+# The RC522 reader of the Loud-ESP RFID Edition. Every tag that
+# is presented is
+#   - logged at INFO, so UIDs can be collected over the serial or
+#     OTA log without Home Assistant in the loop,
+#   - published to the "Last Tag UID" text sensor, so the UID can
+#     be copied straight out of the Home Assistant device page,
+#   - forwarded to Home Assistant as a `tag_scanned` event, which
+#     is what the "When a tag is scanned" automation trigger and
+#     the Tags panel listen to.
+#
+# Mapping a UID to an action is deliberately NOT done here: do it
+# in a Home Assistant automation (no reflash per tag), or add
+# `binary_sensor: - platform: rc522` entries to the board config
+# for offline operation - see README.md, "RFID tags".
+#
+# Dependencies: spi.yaml (bus), api.yaml/`api:` for tag_scanned
+# Requires substitutions:
+#   - rfid_cs_pin
+# Optional substitutions:
+#   - rfid_update_interval (default 1s)
+# ============================================================
+
+substitutions:
+  rfid_update_interval: 1s
+
+rc522_spi:
+  - id: rfid_reader
+    spi_id: spi_bus
+    cs_pin: ${rfid_cs_pin}
+    update_interval: ${rfid_update_interval}
+    on_tag:
+      then:
+        - logger.log:
+            format: "RFID tag scanned: %s"
+            args: ['x.c_str()']
+            level: INFO
+        - text_sensor.template.publish:
+            id: last_tag_uid
+            state: !lambda 'return x;'
+        - homeassistant.tag_scanned: !lambda 'return x;'
+
+text_sensor:
+  # Survives a disconnect from Home Assistant, which a tag_scanned
+  # event does not: handy while learning which tag is which.
+  - platform: template
+    id: last_tag_uid
+    name: "Last Tag UID"
+    icon: mdi:nfc-variant
+    update_interval: never

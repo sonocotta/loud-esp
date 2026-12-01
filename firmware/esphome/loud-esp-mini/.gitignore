@@ -1,0 +1,11 @@
+# Gitignore settings for ESPHome.
+#
+# Build output only. Unlike the file ESPHome generates by default,
+# this one does NOT ignore /secrets.yaml: in this repository that
+# name is a tracked symlink to ../secrets.yaml, and it has to stay
+# tracked because ESPHome resolves !secret relative to the config
+# file's own directory and will not look one level up.
+#
+# The real credentials live in firmware/esphome/secrets.yaml, which
+# the repository root .gitignore excludes.
+/.esphome/

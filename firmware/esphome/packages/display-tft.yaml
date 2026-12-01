@@ -1,0 +1,73 @@
+# ============================================================
+# Display - ILI9341 240x320 TFT over SPI
+# ============================================================
+# The TFT of the full-size Loud-ESP. Shows a clock while idle and
+# the playback state while a stream is running.
+#
+# Pins moved between revisions: on rev F the DC line is GPIO04 and
+# GPIO32 is wired as RESET/backlight; on rev H the DC line moved to
+# GPIO21 and GPIO32 drives only the backlight. The defaults below
+# follow rev F - override `display_dc_pin` (and drop
+# `display_reset_pin`) from the board config for rev H.
+#
+# Dependencies: spi.yaml (bus), sendspin.yaml (external_media_player)
+# Requires substitutions:
+#   - display_cs_pin
+#   - display_dc_pin
+#   - display_reset_pin
+# Optional substitutions:
+#   - display_model (default ILI9341)
+#   - display_rotation (default 180)
+#   - display_update_interval (default 1s)
+# ============================================================
+
+substitutions:
+  display_model: ILI9341
+  display_rotation: "180"
+  display_update_interval: 1s
+
+font:
+  - file:
+      type: gfonts
+      family: Roboto
+      weight: regular
+    id: roboto_32
+    size: 32
+    glyphs: [' ', ':', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9']
+  - file:
+      type: gfonts
+      family: Roboto
+      weight: regular
+    id: roboto_16
+    size: 16
+
+time:
+  - platform: homeassistant
+    id: display_time
+
+display:
+  - platform: mipi_spi
+    id: tft_display
+    spi_id: spi_bus
+    model: ${display_model}
+    cs_pin: ${display_cs_pin}
+    dc_pin: ${display_dc_pin}
+    reset_pin: ${display_reset_pin}
+    rotation: ${display_rotation}
+    update_interval: ${display_update_interval}
+    lambda: |-
+      it.fill(Color::BLACK);
+
+      // Clock: the colon blinks once a second so a frozen display
+      // is obvious at a glance.
+      const auto now = id(display_time).now();
+      if (now.is_valid()) {
+        const char *dot = now.second % 2 == 0 ? " " : ":";
+        it.printf(it.get_width() / 2, 24, id(roboto_32), TextAlign::TOP_CENTER,
+                  "%d%s%02d", now.hour, dot, now.minute);
+      }
+
+      it.printf(it.get_width() / 2, it.get_height() - 24, id(roboto_16),
+                TextAlign::BOTTOM_CENTER, "%s",
+                LOG_STR_ARG(media_player::media_player_state_to_string(
+                    id(external_media_player).state)));

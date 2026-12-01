@@ -1,0 +1,37 @@
+# ============================================================
+# Rotary encoder (optional)
+# ============================================================
+# The A/B signals of the on-board EC11 encoder (SW1): rotation
+# changes the player volume.
+#
+# Its push button is NOT here. On the RFID Edition the encoder's
+# switch contact goes to the PCA9555 expander (input 5), not to a
+# GPIO, so it lives in buttons-expander.yaml together with the
+# front panel buttons.
+#
+# A/B PIN ORDER is a direction question, not a naming one: pin_a
+# and pin_b decide which way of turning counts as clockwise, so the
+# assignment that works is the one that was tried on the board, not
+# the one that matches the schematic's R_A/R_B labels. If the volume
+# runs backwards, swap `rotary_a_pin` and `rotary_b_pin`.
+#
+# Both candidate pins are input-only pads with no internal pull
+# resistors, so the encoder relies on the board's external ones.
+#
+# Dependencies: sendspin.yaml (external_media_player)
+# Requires substitutions:
+#   - rotary_a_pin
+#   - rotary_b_pin
+# ============================================================
+
+sensor:
+  - platform: rotary_encoder
+    id: volume_encoder
+    name: "Volume Encoder"
+    internal: true
+    pin_a: ${rotary_a_pin}
+    pin_b: ${rotary_b_pin}
+    on_clockwise:
+      - media_player.volume_up: external_media_player
+    on_anticlockwise:
+      - media_player.volume_down: external_media_player

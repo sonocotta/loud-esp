@@ -1,0 +1,188 @@
+# ============================================================
+# Loud-ESP RFID Edition - Sendspin player
+# ============================================================
+# ESP32 + dual MAX98357A I2S DACs, RC522 RFID reader, 12-LED RGB
+# bar. Runs the Sendspin player, so Music Assistant can drive it
+# as a synchronized multi-room speaker; Home Assistant sees the
+# scanned tags as `tag_scanned` events and decides what to play.
+#
+# Board-specific pins live in the substitutions below, everything
+# else comes from ../packages. Optional hardware is picked by the
+# feature toggles: a toggle that is not "true" (case-insensitive)
+# resolves its package path to packages/empty.yaml, so the feature
+# is not merged at all - it claims no GPIO and costs no flash.
+#
+# Hardware: hardware/loud-esp-rfid-edition/rev-g
+# ============================================================
+
+substitutions:
+  name: loud-esp-rfid
+  friendly_name: Loud-ESP-RFID
+
+  # PSRAM on the classic ESP32 is too slow to hold audio task
+  # stacks; keep them in internal RAM.
+  task_stack_in_psram: "false"
+
+  # ===== Optional Hardware Feature Toggles =====
+  enable_led: "true"       # WS2812 RGB bar on rgb_led_pin
+  enable_effects: "true"   # ambient light effects (needs enable_led)
+  enable_ir: "true"        # IR receiver on ir_rx_pin
+  enable_rfid: "true"      # RC522 tag reader on the SPI bus
+  enable_buttons: "true"   # PCA9555 expander (U9): the 5 panel
+                           # buttons plus the encoder's push button
+  enable_battery: "true"   # battery ADC - verify the divider first,
+                           # see packages/monitoring-battery.yaml
+  enable_charger: "true"   # charger status lines - not wired on
+                           # every revision
+  enable_rotary: "true"    # rotary encoder A/B. Its BUTTON is on
+                           # the expander, with enable_buttons
+
+  # ===== Board-Specific Pinouts =====
+  # I2S audio (dual MAX98357A)
+  i2s_lrclk_pin: GPIO25
+  i2s_bclk_pin: GPIO26
+  i2s_dout_pin: GPIO22
+
+  # Speaker power switch. Left off at boot and raised by
+  # sendspin-addon-amp-unmute.yaml when playback starts, which
+  # keeps the amplifiers silent (and cool) while idle.
+  amp_enable_pin: GPIO13
+  amp_enable_restore_mode: ALWAYS_OFF
+
+  # RGB LED bar
+  rgb_led_pin: GPIO33
+  num_leds: "12"
+
+  # IR receiver
+  ir_rx_pin: GPIO04
+
+  # SPI bus (RFID reader, SD card socket)
+  spi_clk_pin: GPIO18
+  spi_mosi_pin: GPIO23
+  spi_miso_pin: GPIO19
+
+  # RC522 RFID reader
+  rfid_cs_pin: GPIO05
+
+  # I2C bus - the PCA9555PW button expander (U9) is the only device
+  i2c_sda_pin: GPIO21           # I2C_DATA
+  i2c_scl_pin: GPIO27           # I2C_CLK
+  expander_interrupt_pin: GPIO32  # PCA_INT, the expander's INT#
+  expander_address: "0x20"      # A0/A1/A2 are grounded on rev G
+
+  # Battery and charger (U4). GPIO36/GPIO39 are the module's
+  # SENSOR_VP/SENSOR_VN pads - input-only, ADC1.
+  battery_adc_pin: GPIO36       # BAT_ADC, divider R30 1M / R36 510K
+  battery_divider_ratio: "2.96" # (1000 + 510) / 510
+  charging_pin: GPIO39          # BAT_CHRG  <- U4 CHRG#  (charging)
+  charge_standby_pin: GPIO12    # BAT_POWR  <- U4 STDBY# (complete)
+
+  # The encoder's push button is not a GPIO at all; it is expander
+  # input 5, see packages/buttons-expander.yaml.
+  rotary_a_pin: GPIO34
+  rotary_b_pin: GPIO35
+
+  # Sendspin on the classic ESP32: a smaller HTTP buffer, because
+  # the internal heap has to cover the Wi-Fi driver's DMA buffers
+  # and the FLAC decoder as well.
+  media_source_buffer_size: 100000
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  min_version: 2026.11.0
+  name_add_mac_suffix: false
+
+esp32:
+  id: esp32_id
+  variant: esp32
+  flash_size: 8MB
+  flash_mode: dio
+  cpu_frequency: 240MHz
+  framework:
+    type: esp-idf
+    version: recommended
+    advanced:
+      flash_chip: generic
+      minimum_chip_revision: "3.1"
+      sram1_as_iram: true
+    sdkconfig_options:
+      # Execute code and read constants straight out of PSRAM, so
+      # a flash operation no longer stalls the audio task. Costs
+      # PSRAM, which this board has to spare.
+      CONFIG_SPIRAM_RODATA: "y"
+      CONFIG_SPIRAM_FETCH_INSTRUCTIONS: "y"
+      CONFIG_BT_ALLOCATION_FROM_SPIRAM_FIRST: "y"
+      CONFIG_BT_BLE_DYNAMIC_ENV_MEMORY: "y"
+      CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC: "y"
+      CONFIG_MBEDTLS_SSL_PROTO_TLS1_3: "y"
+
+logger:
+  # Compiled with DEBUG so the "Log Level" select can raise it at
+  # runtime; starts at INFO on every boot.
+  level: DEBUG
+  initial_level: INFO
+
+api:
+  # Tags are delivered to Home Assistant over this API, so unlike
+  # the audio-only boards this one does want a client. It still
+  # must not reboot while HA is restarting.
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+    id: ota_esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+psram:
+  speed: 80MHz
+
+network:
+  enable_ipv6: true
+
+# ===== Packages =====
+packages:
+  audio: !include ../packages/audio.yaml
+  amp_switch: !include ../packages/amp-switch.yaml
+
+  # Sendspin itself. The default build drives the RGB LED from the
+  # playback handlers, which needs light.yaml's `rgb_front_led` at
+  # compile time, so a board without the bar takes the no-light twin.
+  sendspin: !include ../packages/${ 'sendspin' if enable_led|string|lower == 'true' else 'sendspin-no-light' }.yaml
+  sendspin_esp32: !include ../packages/sendspin-addon-esp32.yaml
+  sendspin_amp: !include ../packages/sendspin-addon-amp-unmute.yaml
+
+  led: !include ../packages/${ 'light' if enable_led|string|lower == 'true' else 'empty' }.yaml
+  led_effects: !include ../packages/${ 'light-effects' if enable_effects|string|lower == 'true' else 'empty' }.yaml
+  ir: !include ../packages/${ 'ir-receiver' if enable_ir|string|lower == 'true' else 'empty' }.yaml
+
+  # SPI bus: declared once, shared by the RFID reader and the SD
+  # card socket. Only pulled in when something needs it.
+  spi: !include ../packages/${ 'spi' if enable_rfid|string|lower == 'true' else 'empty' }.yaml
+  rfid: !include ../packages/${ 'rfid-rc522' if enable_rfid|string|lower == 'true' else 'empty' }.yaml
+
+  rotary: !include ../packages/${ 'rotary-encoder' if enable_rotary|string|lower == 'true' else 'empty' }.yaml
+
+  # Front panel buttons. The I2C bus and the expander exist only to
+  # carry them, so all of it moves under one toggle.
+  i2c: !include ../packages/${ 'i2c' if enable_buttons|string|lower == 'true' else 'empty' }.yaml
+  expander: !include ../packages/${ 'io-expander-pca9555' if enable_buttons|string|lower == 'true' else 'empty' }.yaml
+  buttons: !include ../packages/${ 'buttons-expander' if enable_buttons|string|lower == 'true' else 'empty' }.yaml
+  buttons_media: !include ../packages/${ 'buttons-addon-media-player' if enable_buttons|string|lower == 'true' else 'empty' }.yaml
+  battery: !include ../packages/${ 'monitoring-battery' if enable_battery|string|lower == 'true' else 'empty' }.yaml
+  charger: !include ../packages/${ 'monitoring-charger' if enable_charger|string|lower == 'true' else 'empty' }.yaml
+
+  monitoring: !include ../packages/monitoring.yaml
+  monitoring_wifi: !include ../packages/monitoring-wifi.yaml
+
+  # Guard: the ambient effects extend light.yaml's `rgb_front_led`,
+  # so they cannot be built without it. Resolves to an empty mapping
+  # unless the pair is inconsistent, in which case the undefined
+  # variable aborts the build naming the conflict.
+  toggle_guard:
+    ${ {} if not (enable_effects|string|lower == 'true' and enable_led|string|lower != 'true')
+          else error_enable_effects_needs_enable_led }

@@ -34,8 +34,8 @@
     - [Recommended: Using Platformio](#recommended-using-platformio)
     - [Arduino IDE](#arduino-ide)
   - [ESPHome and Home Assistant](#esphome-and-home-assistant)
-    - [Loud ESP Mini and Full version](#loud-esp-mini-and-full-version)
-    - [Loud ESP Full version only](#loud-esp-full-version-only)
+    - [Configs](#configs)
+    - [RFID tags](#rfid-tags)
     - [Project example - Mopidy monitor](#project-example---mopidy-monitor)
     - [Bonus - automation example](#bonus---automation-example)
   - [Squeezelite-ESP32](#squeezelite-esp32)
@@ -378,29 +378,44 @@ Next, navigate to your Home Assistant (assuming you have your [ESPHome integrati
 
 ![image](https://github.com/sonocotta/esp32-audio-dock/assets/5459747/299fb7ab-003e-4259-b0c1-9d13dd3e54ba)
 
-[ESPHome](/firmware/esphome/) will give you ESPHome configs for both the mini and full versions of the board.
+[firmware/esphome](/firmware/esphome/) holds ESPHome configs for all three boards, with
+[its own README](/firmware/esphome/README.md) covering the toolchain, the VS Code tasks, the
+package system and the validation pipeline.
 
-### Loud ESP Mini and Full version
+### Configs
 
-The [loud-esp-mini](/firmware/esphome/loud-esp-mini.yaml) config enables common board peripheral
+Each board config is a short file - board pins and feature toggles - that pulls its
+functionality from the shared [packages](/firmware/esphome/packages/). All of them run the
+**Sendspin** player, which makes the board a synchronized speaker for
+[Music Assistant](https://music-assistant.io/) while still exposing a regular Home Assistant
+`media_player` entity for TTS announcements (the music ducks and comes back afterwards).
 
-- `media_player` publishes the media player into the Home Assistant, so you can use it together with the native player or Music Assistant. You have a volume knob in the HA as well.
-- ![image](https://github.com/sonocotta/esp32-audio-dock/assets/5459747/f73a7347-672f-4dfc-afb8-35c7eb78e464)
-- Volume set up to 50% on player start. You can change that
-- `light` component exposes onboard RGB LED for use in integrations. In this example, it lights an LED depending on the `media_player` state
-- `psram` enabled for all devices to smooth out playback
+| Config | Board | What it gives you |
+|----|----|----|
+| [loud-esp-sendspin](/firmware/esphome/loud-esp/loud-esp-sendspin.yaml) | Loud-ESP | Sendspin player, RGB LED, IR receiver, TFT clock; touch and battery sense via toggles |
+| [loud-esp-mini-sendspin](/firmware/esphome/loud-esp-mini/loud-esp-mini-sendspin.yaml) | Loud-ESP Mini | Sendspin player, RGB LED; battery sense via toggle |
+| [loud-esp-rfid-sendspin](/firmware/esphome/loud-esp-rfid-edition/loud-esp-rfid-sendspin.yaml) | RFID Edition | Sendspin player, RFID reader, 12-LED bar with ambient effects, IR receiver, speaker power switch |
+| [loud-esp-rfid-snapclient](/firmware/esphome/loud-esp-rfid-edition/loud-esp-rfid-snapclient.yaml) | RFID Edition | Same hardware joined to an existing [Snapcast](https://github.com/badaix/snapcast) server instead |
 
-### Loud ESP Full version only
+Optional hardware is switched on and off by `enable_*` substitutions at the top of each
+config. A feature that is off is not compiled in at all, so a board with no screen or no IR
+sensor fitted can use the config unchanged.
 
-The [loud-esp](/firmware/esphome/loud-esp.yaml) config enables all the board peripheral
+The earlier single-file configs (plain `media_player`, hand-rolled IR mapping, the Mopidy
+monitor) are kept in [firmware/esphome/legacy](/firmware/esphome/legacy/) for reference.
 
-- `remote_receiver` exposes the IR reader. Example configures the SAMSUNG TV remote to control volume using volume buttons. 
-- `display` component configures the onboard display 
-- `touchscreen` component configures the onboard touchscreen and dumps touches to the console
+### RFID tags
+
+The RFID Edition config reads MIFARE tags with the on-board RC522 and
+forwards each one to Home Assistant as a `tag_scanned` event - the same event behind the
+**When a tag is scanned** automation trigger and the Settings -> Tags panel. Tag-to-playlist
+mapping therefore lives in an automation, so adding a tag needs no reflash. Every scan is
+also logged and published to a **Last Tag UID** sensor, which is the easy way to find out
+what a new tag's UID is.
 
 ### Project example - Mopidy monitor
 
-The [loud-esp-mopidy-monitor](/firmware/esphome/loud-esp-mopidy-monitor.yaml) config is a project that I did myself for HA [Mopidy](https://mopidy.com/) media center integration
+The [loud-esp-mopidy-monitor](/firmware/esphome/legacy/loud-esp-mopidy-monitor.yaml) config is a project that I did myself for HA [Mopidy](https://mopidy.com/) media center integration
 
 - `media_player` can be used for voice announcements
 - `display` shows the current Mopidy playing item, Artist, and title.

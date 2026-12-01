@@ -1,0 +1,150 @@
+# ============================================================
+# Loud-ESP RFID Edition - Snapcast client
+# ============================================================
+# Alternative to loud-esp-rfid-sendspin.yaml for a Snapcast
+# setup. The board joins an existing Snapcast server as a client
+# instead of being driven by Music Assistant; the RFID reader,
+# RGB bar and IR receiver work exactly as they do in the Sendspin
+# build.
+#
+# The snapclient component is a third-party external component and
+# a work in progress - see https://github.com/c-MM/esphome-snapclient
+# It owns the I2S output itself, so this config does NOT include
+# audio.yaml/sendspin.yaml and there is no ESPHome media_player
+# entity: volume and grouping are controlled on the Snapcast server.
+#
+# Because there are no playback events to hook, the speaker power
+# switch stays on for the whole session rather than following
+# playback (`amp_enable_restore_mode: ALWAYS_ON`).
+#
+# Set `snapcast_server_ip` to your server before building.
+#
+# Hardware: hardware/loud-esp-rfid-edition/rev-g
+# ============================================================
+
+substitutions:
+  name: loud-esp-rfid
+  friendly_name: Loud-ESP-RFID
+
+  # ===== Snapcast server =====
+  snapcast_server_ip: 192.168.1.49
+  snapcast_server_port: "1704"
+
+  # ===== Optional Hardware Feature Toggles =====
+  enable_led: "true"       # WS2812 RGB bar on rgb_led_pin
+  enable_effects: "true"   # ambient light effects (needs enable_led)
+  enable_ir: "true"        # IR receiver on ir_rx_pin
+  enable_rfid: "true"      # RC522 tag reader on the SPI bus
+  enable_buttons: "true"   # PCA9555 expander (U9): the 5 panel
+                           # buttons plus the encoder's push button.
+                           # Exposed to Home Assistant and logged;
+                           # this build has no media player for them
+                           # to drive directly, so bind them in HA.
+  enable_battery: "false"  # battery ADC - verify the divider first
+  enable_charger: "false"  # charger status lines
+
+  # ===== Board-Specific Pinouts =====
+  i2s_lrclk_pin: GPIO25
+  i2s_bclk_pin: GPIO26
+  i2s_dout_pin: GPIO22
+
+  amp_enable_pin: GPIO13
+  amp_enable_restore_mode: ALWAYS_ON
+
+  rgb_led_pin: GPIO33
+  num_leds: "12"
+
+  ir_rx_pin: GPIO04
+
+  spi_clk_pin: GPIO18
+  spi_mosi_pin: GPIO23
+  spi_miso_pin: GPIO19
+
+  rfid_cs_pin: GPIO05
+
+  # I2C bus - the PCA9555PW button expander (U9) is the only device
+  i2c_sda_pin: GPIO21           # I2C_DATA
+  i2c_scl_pin: GPIO27           # I2C_CLK
+  expander_interrupt_pin: GPIO32  # PCA_INT, the expander's INT#
+  expander_address: "0x20"      # A0/A1/A2 are grounded on rev G
+
+  battery_adc_pin: GPIO36       # BAT_ADC, divider R30 1M / R36 510K
+  battery_divider_ratio: "2.96" # (1000 + 510) / 510
+  charging_pin: GPIO39          # BAT_CHRG  <- U4 CHRG#  (charging)
+  charge_standby_pin: GPIO12    # BAT_POWR  <- U4 STDBY# (complete)
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  min_version: 2026.11.0
+  name_add_mac_suffix: false
+
+esp32:
+  id: esp32_id
+  variant: esp32
+  flash_size: 8MB
+  flash_mode: dio
+  cpu_frequency: 240MHz
+  framework:
+    type: esp-idf
+    version: recommended
+    advanced:
+      flash_chip: generic
+      # Requires ESP32 chip revision 3 silicon (every board from
+      # rev D on). Drop both lines for an older module.
+      minimum_chip_revision: "3.1"
+      sram1_as_iram: true
+    sdkconfig_options:
+      CONFIG_SPIRAM_RODATA: "y"
+      CONFIG_SPIRAM_FETCH_INSTRUCTIONS: "y"
+      CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC: "y"
+      CONFIG_MBEDTLS_SSL_PROTO_TLS1_3: "y"
+
+logger:
+  level: DEBUG
+  initial_level: INFO
+
+api:
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+    id: ota_esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+psram:
+  speed: 80MHz
+
+network:
+  enable_ipv6: true
+
+packages:
+  snapclient: !include ../packages/snapclient.yaml
+  amp_switch: !include ../packages/amp-switch.yaml
+
+  led: !include ../packages/${ 'light' if enable_led|string|lower == 'true' else 'empty' }.yaml
+  led_effects: !include ../packages/${ 'light-effects' if enable_effects|string|lower == 'true' else 'empty' }.yaml
+  ir: !include ../packages/${ 'ir-receiver' if enable_ir|string|lower == 'true' else 'empty' }.yaml
+
+  spi: !include ../packages/${ 'spi' if enable_rfid|string|lower == 'true' else 'empty' }.yaml
+  rfid: !include ../packages/${ 'rfid-rc522' if enable_rfid|string|lower == 'true' else 'empty' }.yaml
+
+  # Front panel buttons. No buttons-addon-media-player.yaml here:
+  # snapclient exposes no ESPHome media player to toggle.
+  i2c: !include ../packages/${ 'i2c' if enable_buttons|string|lower == 'true' else 'empty' }.yaml
+  expander: !include ../packages/${ 'io-expander-pca9555' if enable_buttons|string|lower == 'true' else 'empty' }.yaml
+  buttons: !include ../packages/${ 'buttons-expander' if enable_buttons|string|lower == 'true' else 'empty' }.yaml
+
+  battery: !include ../packages/${ 'monitoring-battery' if enable_battery|string|lower == 'true' else 'empty' }.yaml
+  charger: !include ../packages/${ 'monitoring-charger' if enable_charger|string|lower == 'true' else 'empty' }.yaml
+
+  monitoring: !include ../packages/monitoring.yaml
+  monitoring_wifi: !include ../packages/monitoring-wifi.yaml
+
+  toggle_guard:
+    ${ {} if not (enable_effects|string|lower == 'true' and enable_led|string|lower != 'true')
+          else error_enable_effects_needs_enable_led }
