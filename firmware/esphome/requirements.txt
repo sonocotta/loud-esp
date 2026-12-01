@@ -1,0 +1,8 @@
+# Toolchain for firmware/esphome. Install into the local venv:
+#   python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+#
+# Pinned to a minor release line: the board configs ask for
+# `min_version: 2026.11.0` (Sendspin), and ESPHome releases monthly
+# with occasional config-breaking changes, so an unpinned install
+# can start failing without anything in this repo changing.
+esphome~=2026.11.0

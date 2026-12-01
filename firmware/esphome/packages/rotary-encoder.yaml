@@ -1,0 +1,48 @@
+# ============================================================
+# Rotary encoder with push button (optional)
+# ============================================================
+# The on-board encoder: rotation changes the player volume, a
+# press toggles play/pause.
+#
+# PINS ARE REVISION-SPECIFIC AND NOT VERIFIED on every board -
+# the rev F and rev H pin tables in the repository README disagree
+# about which of GPIO34/35/36/39 carry A, B and the button. Check
+# the schematic for your board before turning this on; a wrong
+# assignment reads as an encoder that counts backwards, counts
+# nothing, or a button that is stuck pressed.
+#
+# All four candidate pins are input-only pads with no internal
+# pull resistors, so the button needs an external pull-up (it has
+# one on the board) - `pullup: true` below is a no-op on GPIO34-39
+# and is left out on purpose.
+#
+# Dependencies: sendspin.yaml (external_media_player)
+# Requires substitutions:
+#   - rotary_a_pin
+#   - rotary_b_pin
+#   - rotary_btn_pin
+# ============================================================
+
+sensor:
+  - platform: rotary_encoder
+    id: volume_encoder
+    name: "Volume Encoder"
+    internal: true
+    pin_a: ${rotary_a_pin}
+    pin_b: ${rotary_b_pin}
+    on_clockwise:
+      - media_player.volume_up: external_media_player
+    on_anticlockwise:
+      - media_player.volume_down: external_media_player
+
+binary_sensor:
+  - platform: gpio
+    id: encoder_button
+    name: "Encoder Button"
+    pin:
+      number: ${rotary_btn_pin}
+      inverted: true
+    filters:
+      - delayed_on: 20ms
+    on_press:
+      - media_player.toggle: external_media_player

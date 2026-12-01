@@ -1,0 +1,44 @@
+# ============================================================
+# Monitoring - Charger status (optional)
+# ============================================================
+# The two status lines of the on-board charger: whether external
+# power is present and whether the cell is being charged. Both are
+# active-low open-drain outputs on the charger IC, hence
+# `inverted: true`.
+#
+# No internal pull-up is configured: on the classic ESP32 the
+# GPIO34-39 pads have none to offer, and the board carries external
+# pull-ups for these lines. Pulled high by the board = idle.
+#
+# Pins are revision-specific and NOT wired on every board - check
+# the schematic for your revision before enabling this, and expect
+# a stuck reading rather than an error if the line is absent.
+#
+# Requires substitutions:
+#   - friendly_name
+#   - ext_power_pin
+#   - charging_pin
+# ============================================================
+
+binary_sensor:
+  - platform: gpio
+    id: ext_power
+    name: "${friendly_name} External Power"
+    device_class: plug
+    entity_category: diagnostic
+    pin:
+      number: ${ext_power_pin}
+      inverted: true
+      mode:
+        input: true
+
+  - platform: gpio
+    id: battery_charging
+    name: "${friendly_name} Battery Charging"
+    device_class: battery_charging
+    entity_category: diagnostic
+    pin:
+      number: ${charging_pin}
+      inverted: true
+      mode:
+        input: true

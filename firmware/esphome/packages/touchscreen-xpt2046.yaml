@@ -1,0 +1,44 @@
+# ============================================================
+# Touchscreen - XPT2046 (optional)
+# ============================================================
+# The resistive touch controller behind the TFT. With no on-device
+# UI to drive there is nothing for it to do beyond logging the
+# touch coordinates, which is what the `on_touch` handler below
+# does - it exists so the panel and the calibration can be checked
+# from the log.
+#
+# The calibration values are the ones measured on a rev F panel;
+# they differ per panel, so re-measure from the log if touches land
+# in the wrong place. ESPHome requires y_min < y_max, so the
+# inverted Y axis of this panel is expressed as `mirror_y` in
+# `transform:` rather than as a reversed pair of bounds.
+#
+# Pins moved between revisions: CS is GPIO02 on rev F and GPIO27 on
+# rev H. GPIO02 must also be low at boot on the ESP32, so a stuck
+# touch controller holding it can keep the board in download mode.
+#
+# Dependencies: spi.yaml (bus)
+# Requires substitutions:
+#   - touch_cs_pin
+#   - touch_irq_pin
+# ============================================================
+
+touchscreen:
+  - platform: xpt2046
+    id: tft_touch
+    spi_id: spi_bus
+    cs_pin: ${touch_cs_pin}
+    interrupt_pin: ${touch_irq_pin}
+    update_interval: 50ms
+    threshold: 400
+    calibration:
+      x_min: 280
+      x_max: 3860
+      y_min: 340
+      y_max: 3860
+    transform:
+      swap_xy: false
+      mirror_y: true
+    on_touch:
+      - lambda: |-
+          ESP_LOGI("touch", "id=%d x=%d y=%d", touch.id, touch.x, touch.y);

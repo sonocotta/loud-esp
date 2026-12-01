@@ -1,0 +1,100 @@
+# ============================================================
+# Loud-ESP Mini - Sendspin player
+# ============================================================
+# The small sibling of the full-size board: same ESP32-WROVER and
+# dual MAX98357A I2S DACs, same RGB LED, but no TFT connector, no
+# SD card socket and no IR sensor. Runs the Sendspin player, so
+# Music Assistant can drive it as a synchronized multi-room
+# speaker.
+#
+# Hardware: hardware/loud-esp-mini/rev-f
+# ============================================================
+
+substitutions:
+  name: loud-esp-mini
+  friendly_name: Loud-ESP-Mini
+
+  # PSRAM on the classic ESP32 is too slow to hold audio task
+  # stacks; keep them in internal RAM.
+  task_stack_in_psram: "false"
+
+  # ===== Optional Hardware Feature Toggles =====
+  enable_led: "true"       # WS2812 RGB LED on rgb_led_pin
+  enable_battery: "false"  # battery ADC - verify the divider first,
+                           # see packages/monitoring-battery.yaml
+
+  # ===== Board-Specific Pinouts =====
+  # I2S audio (dual MAX98357A)
+  i2s_lrclk_pin: GPIO25
+  i2s_bclk_pin: GPIO26
+  i2s_dout_pin: GPIO22
+
+  # RGB LED
+  rgb_led_pin: GPIO33
+  num_leds: "1"
+
+  # Battery sense divider (input-only ADC1 pad).
+  battery_adc_pin: GPIO34
+  battery_divider_ratio: "2.0"
+
+  media_source_buffer_size: 100000
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  min_version: 2026.11.0
+  name_add_mac_suffix: false
+
+esp32:
+  id: esp32_id
+  variant: esp32
+  flash_size: 16MB
+  flash_mode: dio
+  cpu_frequency: 240MHz
+  framework:
+    type: esp-idf
+    version: recommended
+    advanced:
+      flash_chip: generic
+      # Requires ESP32 chip revision 3 silicon (every board from
+      # rev D on). Drop both lines for an older module.
+      minimum_chip_revision: "3.1"
+      sram1_as_iram: true
+    sdkconfig_options:
+      CONFIG_SPIRAM_RODATA: "y"
+      CONFIG_SPIRAM_FETCH_INSTRUCTIONS: "y"
+      CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC: "y"
+      CONFIG_MBEDTLS_SSL_PROTO_TLS1_3: "y"
+
+logger:
+  level: DEBUG
+  initial_level: INFO
+
+api:
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+    id: ota_esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+psram:
+  speed: 80MHz
+
+network:
+  enable_ipv6: true
+
+packages:
+  audio: !include ../packages/audio.yaml
+  sendspin: !include ../packages/${ 'sendspin' if enable_led|string|lower == 'true' else 'sendspin-no-light' }.yaml
+  sendspin_esp32: !include ../packages/sendspin-addon-esp32.yaml
+
+  led: !include ../packages/${ 'light' if enable_led|string|lower == 'true' else 'empty' }.yaml
+  battery: !include ../packages/${ 'monitoring-battery' if enable_battery|string|lower == 'true' else 'empty' }.yaml
+
+  monitoring: !include ../packages/monitoring.yaml
+  monitoring_wifi: !include ../packages/monitoring-wifi.yaml

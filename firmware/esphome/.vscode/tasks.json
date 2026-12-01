@@ -1,0 +1,111 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "ESPHome: Set Up venv",
+			"detail": "Creates firmware/esphome/.venv and installs the pinned ESPHome from requirements.txt. Run this once after cloning, and again after requirements.txt changes.",
+			"type": "shell",
+			"command": "python3 -m venv .venv && .venv/bin/pip install --upgrade pip && .venv/bin/pip install -r requirements.txt && .venv/bin/esphome version",
+			"options": {
+				"cwd": "${workspaceFolder}/firmware/esphome"
+			},
+			"problemMatcher": []
+		},
+		{
+			"label": "ESPHome: Validate Current File",
+			"detail": "Fast check: expands the packages and validates the merged config without compiling. This is what CI runs first.",
+			"type": "shell",
+			"command": ".venv/bin/esphome config ${file}",
+			"options": {
+				"cwd": "${workspaceFolder}/firmware/esphome"
+			},
+			"problemMatcher": [],
+			"group": {
+				"kind": "test",
+				"isDefault": true
+			}
+		},
+		{
+			"label": "ESPHome: Validate All Configs",
+			"detail": "Validates every board config (firmware/esphome/*/*.yaml, excluding packages/ and legacy/). Prints one line per config and exits non-zero if any of them fails.",
+			"type": "shell",
+			"command": "./validate-all.sh",
+			"options": {
+				"cwd": "${workspaceFolder}/firmware/esphome"
+			},
+			"problemMatcher": []
+		},
+		{
+			"label": "ESPHome: Build Current File",
+			"detail": "Full compile of the open config. Slow the first time (it fetches the ESP-IDF toolchain), fast afterwards.",
+			"type": "shell",
+			"command": ".venv/bin/esphome compile ${file}",
+			"options": {
+				"cwd": "${workspaceFolder}/firmware/esphome"
+			},
+			"problemMatcher": [],
+			"group": {
+				"kind": "build",
+				"isDefault": true
+			}
+		},
+		{
+			"label": "ESPHome: Build and Upload OTA",
+			"detail": "Compiles and uploads over the network. Needs the device to be running an ESPHome build with the same ota_password already.",
+			"type": "shell",
+			"command": ".venv/bin/esphome run ${file} --device OTA",
+			"options": {
+				"cwd": "${workspaceFolder}/firmware/esphome"
+			},
+			"problemMatcher": []
+		},
+		{
+			"label": "ESPHome: Build and Upload over USB",
+			"detail": "Finds the USB serial port itself. The Loud-ESP boards use a CP2102 or CH340 bridge, which shows up as cu.usbserial-* / cu.wchusbserial-*. With more than one board plugged in it reports what it found and uses the first - use the (pick port) task to choose.",
+			"type": "shell",
+			"command": "PORTS=$(find /dev -maxdepth 1 \\( -name 'cu.usbserial*' -o -name 'cu.wchusbserial*' -o -name 'cu.usbmodem*' -o -name 'cu.SLAB_USBtoUART*' -o -name 'ttyUSB*' -o -name 'ttyACM*' \\) | sort); COUNT=$(printf '%s\\n' \"$PORTS\" | grep -c .); if [ \"$COUNT\" -eq 0 ]; then echo 'No USB serial port found. Plug the board in (data cable, not charge-only), or run \"ESPHome: Build and Upload over USB (pick port)\".'; exit 1; fi; PORT=$(printf '%s\\n' \"$PORTS\" | head -1); if [ \"$COUNT\" -gt 1 ]; then echo 'Several USB serial ports found:'; printf '%s\\n' \"$PORTS\"; echo \"Using $PORT - run the (pick port) task to choose another.\"; fi; echo \"Flashing ${file} over $PORT\"; .venv/bin/esphome run ${file} --device \"$PORT\"",
+			"options": {
+				"cwd": "${workspaceFolder}/firmware/esphome"
+			},
+			"problemMatcher": []
+		},
+		{
+			"label": "ESPHome: Build and Upload over USB (pick port)",
+			"detail": "Same, but asks for the port. Use it whenever more than one board is connected; 'ls /dev/cu.*' lists the candidates.",
+			"type": "shell",
+			"command": ".venv/bin/esphome run ${file} --device ${input:usbPort}",
+			"options": {
+				"cwd": "${workspaceFolder}/firmware/esphome"
+			},
+			"problemMatcher": []
+		},
+		{
+			"label": "ESPHome: Logs over USB (pick port)",
+			"detail": "Serial log of a board that is already flashed - does not build or upload anything.",
+			"type": "shell",
+			"command": ".venv/bin/esphome logs ${file} --device ${input:usbPort}",
+			"options": {
+				"cwd": "${workspaceFolder}/firmware/esphome"
+			},
+			"problemMatcher": []
+		},
+		{
+			"label": "ESPHome: Clean Build Files",
+			"detail": "Deletes the .esphome build tree of the open config. Use it when a build fails in a way that makes no sense after changing framework or sdkconfig options.",
+			"type": "shell",
+			"command": ".venv/bin/esphome clean ${file}",
+			"options": {
+				"cwd": "${workspaceFolder}/firmware/esphome"
+			},
+			"problemMatcher": []
+		}
+	],
+	"inputs": [
+		{
+			"id": "usbPort",
+			"type": "promptString",
+			"description": "USB serial port (ls /dev/cu.* - a CP2102 bridge is cu.usbserial-*, a CH340 is cu.wchusbserial-*)",
+			"default": "/dev/cu.usbserial-0001"
+		}
+	]
+}

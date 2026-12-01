@@ -1,0 +1,53 @@
+# ============================================================
+# Monitoring - Battery voltage (optional)
+# ============================================================
+# Reads the LiPo cell voltage through the on-board resistive
+# divider wired to an ADC1 pin. ADC2 cannot be used while Wi-Fi
+# is active, which is why the divider sits on ADC1.
+#
+# The divider ratio differs between board revisions and editions,
+# so `battery_divider_ratio` is a substitution rather than a
+# constant here. Verify it against a multimeter before trusting
+# the reading: GPIO34-39 on the classic ESP32 are input-only pads
+# with no internal pull resistors, so an unpopulated divider
+# leaves the pin floating and the filters below will happily turn
+# leakage current into a steady, plausible-looking, entirely fake
+# battery voltage.
+#
+# Requires substitutions:
+#   - friendly_name
+#   - battery_adc_pin        ADC1 pin wired to the divider
+# Optional substitutions:
+#   - battery_divider_ratio  (default 3.0)
+#   - battery_adc_attenuation (default 12db, ~0..3.1V range)
+#   - battery_update_interval (default 60s)
+# ============================================================
+
+substitutions:
+  battery_divider_ratio: "3.0"
+  battery_adc_attenuation: 12db
+  battery_update_interval: 60s
+
+sensor:
+  - platform: adc
+    id: battery_voltage
+    name: "${friendly_name} Battery Voltage"
+    pin: ${battery_adc_pin}
+    attenuation: ${battery_adc_attenuation}
+    update_interval: ${battery_update_interval}
+    unit_of_measurement: V
+    device_class: voltage
+    state_class: measurement
+    entity_category: diagnostic
+    samples: 16
+    sampling_mode: avg
+    accuracy_decimals: 2
+    filters:
+      - multiply: ${battery_divider_ratio}
+      # Sliding median over the last 5 readings: rejects the dips
+      # caused by amplifier current spikes without slowing the
+      # publish rate below battery_update_interval.
+      - median:
+          window_size: 5
+          send_every: 1
+          send_first_at: 1
