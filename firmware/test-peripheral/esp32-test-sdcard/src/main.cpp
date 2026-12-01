@@ -123,8 +123,11 @@ void loop(void)
 #endif
 
 #if defined(TEST_SDIO)
-  pinMode(2, INPUT_PULLUP);
-  if (!SD_HW.begin("/sdcard", true)) { // <- uncomment for 1-bit mode
+  pinMode(SD_D0_PIN, INPUT_PULLUP);
+  #if defined(SD_CLK_PIN) && defined(SD_CMD_PIN) && defined(SD_D0_PIN)
+  SD_HW.setPins(SD_CLK_PIN, SD_CMD_PIN, SD_D0_PIN);
+  #endif
+  if (!SD_HW.begin("/sdcard", true, true)) { // <- uncomment for 1-bit mode
 #endif
 #if defined(PIN_SD_CS)
   if (!SD_HW.begin(PIN_SD_CS)) {
@@ -194,7 +197,7 @@ if (f == NULL)
   return;
 }
 
-char *text = "THETEST";
+char *text = "THETESTTHETESTTHETESTTHETESTTHETEST";
 uint32_t bytesWritten = 0;
 uint32_t startTime = millis();
 while (bytesWritten < 1024 * 1024)
