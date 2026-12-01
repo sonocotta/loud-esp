@@ -1,0 +1,43 @@
+# ============================================================
+# I/O expander - PCA9555PW (U9)
+# ============================================================
+# The 16-bit I2C GPIO expander that carries the front panel
+# buttons on the RFID Edition. ESPHome drives it through the
+# `pca9554` component, which covers the whole PCA95xx family -
+# `device: PCA9555` selects the 16-pin variant.
+#
+# ADDRESS 0x20: the rev G schematic ties A0 (pin 21), A1 (pin 2)
+# and A2 (pin 3) to ground, which is the base address. The I2C scan
+# in i2c.yaml prints what actually answered, so override
+# `expander_address` if a later revision straps them differently.
+#
+# NO INTERNAL PULL-UPS: the plain PCA9555 has none (only the PCAL
+# parts do), and ESPHome rejects `pullup: true` on a pin of this
+# device. The inputs rely on the board's external 10K pull-ups to
+# 3V3, which is why the button package treats them as active-low
+# with `inverted: true`.
+#
+# INT# (pin 1) is wired out, so the component is interrupt-driven
+# rather than polling the input registers every main loop. The line
+# is open-drain and active low with a 10K pull-up on the board.
+# Leave `expander_interrupt_pin` unset to fall back to polling.
+#
+# Dependencies: i2c.yaml (bus)
+# Requires substitutions:
+#   - expander_interrupt_pin   INT# line from the expander
+# Optional substitutions:
+#   - expander_address (default 0x20)
+# ============================================================
+
+substitutions:
+  expander_address: "0x20"
+
+pca9554:
+  - id: io_expander
+    i2c_id: i2c_bus
+    device: PCA9555
+    address: ${expander_address}
+    interrupt_pin:
+      number: ${expander_interrupt_pin}
+      mode:
+        input: true

@@ -1,0 +1,156 @@
+# ============================================================
+# Buttons - front panel, via the PCA9555 expander
+# ============================================================
+# The six switch inputs on the RFID Edition's I/O expander, taken
+# from the rev G schematic (U9, port 0):
+#
+#   input 0  U9 pin 4  IO0_0  BTN_5
+#   input 1  U9 pin 5  IO0_1  BTN_4
+#   input 2  U9 pin 6  IO0_2  BTN_3
+#   input 3  U9 pin 7  IO0_3  BTN_2
+#   input 4  U9 pin 8  IO0_4  BTN_1
+#   input 5  U9 pin 9  IO0_5  R_BTN - the rotary encoder's own
+#                                     push button (SW1)
+#
+# Note the reversal: BTN_1 is on input 4 and BTN_5 on input 0, so
+# the entities below are named after the schematic net rather than
+# after the input index. Port 1 (IO1_0..IO1_7) is unused.
+#
+# Which physical switch on the board carries which BTN_n net is a
+# silkscreen question, so every press is also logged at INFO with
+# both the net name and the input number:
+#
+#   [button] BTN_3 pressed (expander input 2)
+#
+# Press each one and read the log to map them to the enclosure.
+#
+# No actions are bound here. Bind them in Home Assistant
+# automations (nothing to reflash when you change your mind), or
+# extend a sensor from the board config:
+#
+#   binary_sensor:
+#     - id: !extend button_btn_1
+#       on_press:
+#         - media_player.volume_up: external_media_player
+#
+# `buttons-addon-media-player.yaml` does exactly that for the
+# encoder button.
+#
+# ACTIVE LOW: each switch pulls its input to ground against the
+# board's external 10K pull-up, so every pin is `inverted: true`.
+# The plain PCA9555 has no internal pull-ups to offer - see
+# io-expander-pca9555.yaml.
+#
+# Dependencies: i2c.yaml, io-expander-pca9555.yaml
+# Optional substitutions:
+#   - button_debounce (default 20ms, both edges)
+# ============================================================
+
+substitutions:
+  button_debounce: 20ms
+
+binary_sensor:
+  - platform: gpio
+    id: button_btn_5
+    name: "BTN_5"
+    pin:
+      pca9554: io_expander
+      number: 0
+      inverted: true
+      mode:
+        input: true
+    filters:
+      - delayed_on_off: ${button_debounce}
+    on_press:
+      - logger.log:
+          format: "BTN_5 pressed (expander input 0)"
+          tag: button
+          level: INFO
+
+  - platform: gpio
+    id: button_btn_4
+    name: "BTN_4"
+    pin:
+      pca9554: io_expander
+      number: 1
+      inverted: true
+      mode:
+        input: true
+    filters:
+      - delayed_on_off: ${button_debounce}
+    on_press:
+      - logger.log:
+          format: "BTN_4 pressed (expander input 1)"
+          tag: button
+          level: INFO
+
+  - platform: gpio
+    id: button_btn_3
+    name: "BTN_3"
+    pin:
+      pca9554: io_expander
+      number: 2
+      inverted: true
+      mode:
+        input: true
+    filters:
+      - delayed_on_off: ${button_debounce}
+    on_press:
+      - logger.log:
+          format: "BTN_3 pressed (expander input 2)"
+          tag: button
+          level: INFO
+
+  - platform: gpio
+    id: button_btn_2
+    name: "BTN_2"
+    pin:
+      pca9554: io_expander
+      number: 3
+      inverted: true
+      mode:
+        input: true
+    filters:
+      - delayed_on_off: ${button_debounce}
+    on_press:
+      - logger.log:
+          format: "BTN_2 pressed (expander input 3)"
+          tag: button
+          level: INFO
+
+  - platform: gpio
+    id: button_btn_1
+    name: "BTN_1"
+    pin:
+      pca9554: io_expander
+      number: 4
+      inverted: true
+      mode:
+        input: true
+    filters:
+      - delayed_on_off: ${button_debounce}
+    on_press:
+      - logger.log:
+          format: "BTN_1 pressed (expander input 4)"
+          tag: button
+          level: INFO
+
+  # R_BTN: the push button built into the rotary encoder. It is NOT
+  # wired to a GPIO - it arrives through the expander like the panel
+  # buttons, which is why rotary-encoder.yaml only handles A/B.
+  - platform: gpio
+    id: encoder_button
+    name: "Encoder Button"
+    pin:
+      pca9554: io_expander
+      number: 5
+      inverted: true
+      mode:
+        input: true
+    filters:
+      - delayed_on_off: ${button_debounce}
+    on_press:
+      - logger.log:
+          format: "R_BTN pressed (expander input 5)"
+          tag: button
+          level: INFO

@@ -35,6 +35,11 @@ substitutions:
   enable_effects: "true"   # ambient light effects (needs enable_led)
   enable_ir: "true"        # IR receiver on ir_rx_pin
   enable_rfid: "true"      # RC522 tag reader on the SPI bus
+  enable_buttons: "true"   # PCA9555 expander (U9): the 5 panel
+                           # buttons plus the encoder's push button.
+                           # Exposed to Home Assistant and logged;
+                           # this build has no media player for them
+                           # to drive directly, so bind them in HA.
   enable_battery: "false"  # battery ADC - verify the divider first
   enable_charger: "false"  # charger status lines
 
@@ -57,10 +62,16 @@ substitutions:
 
   rfid_cs_pin: GPIO05
 
-  battery_adc_pin: GPIO36
-  battery_divider_ratio: "3.0"
-  ext_power_pin: GPIO12
-  charging_pin: GPIO39
+  # I2C bus - the PCA9555PW button expander (U9) is the only device
+  i2c_sda_pin: GPIO21           # I2C_DATA
+  i2c_scl_pin: GPIO27           # I2C_CLK
+  expander_interrupt_pin: GPIO32  # PCA_INT, the expander's INT#
+  expander_address: "0x20"      # A0/A1/A2 are grounded on rev G
+
+  battery_adc_pin: GPIO36       # BAT_ADC, divider R30 1M / R36 510K
+  battery_divider_ratio: "2.96" # (1000 + 510) / 510
+  charging_pin: GPIO39          # BAT_CHRG  <- U4 CHRG#  (charging)
+  charge_standby_pin: GPIO12    # BAT_POWR  <- U4 STDBY# (complete)
 
 esphome:
   name: ${name}
@@ -71,7 +82,7 @@ esphome:
 esp32:
   id: esp32_id
   variant: esp32
-  flash_size: 16MB
+  flash_size: 8MB
   flash_mode: dio
   cpu_frequency: 240MHz
   framework:
@@ -121,6 +132,12 @@ packages:
 
   spi: !include ../packages/${ 'spi' if enable_rfid|string|lower == 'true' else 'empty' }.yaml
   rfid: !include ../packages/${ 'rfid-rc522' if enable_rfid|string|lower == 'true' else 'empty' }.yaml
+
+  # Front panel buttons. No buttons-addon-media-player.yaml here:
+  # snapclient exposes no ESPHome media player to toggle.
+  i2c: !include ../packages/${ 'i2c' if enable_buttons|string|lower == 'true' else 'empty' }.yaml
+  expander: !include ../packages/${ 'io-expander-pca9555' if enable_buttons|string|lower == 'true' else 'empty' }.yaml
+  buttons: !include ../packages/${ 'buttons-expander' if enable_buttons|string|lower == 'true' else 'empty' }.yaml
 
   battery: !include ../packages/${ 'monitoring-battery' if enable_battery|string|lower == 'true' else 'empty' }.yaml
   charger: !include ../packages/${ 'monitoring-charger' if enable_charger|string|lower == 'true' else 'empty' }.yaml

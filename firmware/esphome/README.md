@@ -138,11 +138,13 @@ combination is fine and to an undefined variable when it is not, so the build
 fails naming the conflict instead of dying somewhere inside a package. The RFID
 configs use one to catch `enable_effects` without `enable_led`.
 
-Toggles that default to **off** are the ones whose hardware is not verified on
-every revision - `enable_battery`, `enable_charger`, `enable_rotary`. Read the
-header of the matching package before turning them on; a floating ADC pin in
-particular reads as a plausible but entirely fake voltage rather than as an
-error.
+On the RFID Edition every toggle defaults to **on**: its pins were read off the
+rev G schematic export (see [Pin reference](#pin-reference)) and the build runs on
+hardware. On the full-size and Mini boards `enable_battery` still defaults to off
+because the divider ratio there is unconfirmed - read the header of
+`monitoring-battery.yaml` first. A floating ADC pin reads as a plausible but
+entirely fake voltage rather than as an error, which is the failure worth
+avoiding.
 
 ## Packages
 
@@ -323,31 +325,72 @@ to be checked, which is what the build stage is for.
 
 ## Pin reference
 
-The authoritative pin tables, including what moved between revisions, are in
-the [repository README](../../README.md#pin-definitions). The pins each config
-uses are in its `substitutions:` block, with a comment wherever a revision
-differs. The notable ones:
+For the full-size and Mini boards the authoritative tables, including what moved
+between revisions, are in the [repository README](../../README.md#pin-definitions).
 
-| Function | Loud-ESP / Mini | RFID Edition |
+For the **RFID Edition rev G** the table below is derived from the EasyEDA
+schematic export rather than from a pin table, so it is authoritative - the
+net names are the designer's own:
+
+| ESP32 pin | Net | Used for |
 |---|---|---|
-| I2S LRCLK / BCLK / DOUT | GPIO25 / GPIO26 / GPIO22 | GPIO25 / GPIO26 / GPIO22 |
-| RGB LED | GPIO33 (1 LED) | GPIO33 (12 LEDs) |
-| Amp / speaker enable | not wired | GPIO13 |
-| IR receiver | GPIO00 (full size only) | GPIO04 |
-| SPI clk / mosi / miso | GPIO18 / GPIO23 / GPIO19 | GPIO18 / GPIO23 / GPIO19 |
-| TFT cs / dc / reset | GPIO05 / GPIO04 / GPIO32 (rev F) | - |
-| Touch cs / irq | GPIO02 / GPIO21 (rev F) | - |
-| RC522 cs | - | GPIO05 |
-| Battery ADC | GPIO34 | GPIO36 |
+| GPIO25 / GPIO26 / GPIO22 | I2S_WS / I2S_CLK / I2S_DATA | I2S audio out |
+| GPIO13 | DAC_EN | amplifier enable |
+| GPIO33 | RGB_LED | WS2812 bar, 12 LEDs |
+| GPIO04 | IR_IN | IR receiver |
+| GPIO18 / GPIO23 / GPIO19 | SPI_CLK / SPI_MOSI / SPI_MISO | SPI bus |
+| GPIO05 | SPI_CS | RC522 chip select (P1 pin 1, labelled SDA on the module) |
+| GPIO21 / GPIO27 | I2C_DATA / I2C_CLK | I2C bus, 10K pull-ups to 3V3 |
+| GPIO32 | PCA_INT | PCA9555 INT#, open-drain, 10K pull-up |
+| GPIO35 / GPIO34 | R_A / R_B | rotary encoder A/B (the configs map these to `pin_b`/`pin_a` - see below) |
+| GPIO36 (SENSOR_VP) | BAT_ADC | battery divider, R30 1M / R36 510K |
+| GPIO39 (SENSOR_VN) | BAT_CHRG | charger CHRG#, active low |
+| GPIO12 | BAT_POWR | charger STDBY#, active low |
+| GPIO14 / GPIO15 / GPIO02 | SD_HOST_CLK / CMD / D0 | SD card over 1-bit SDIO (not configured yet) |
+| GPIO00 | GPIO0 | boot select |
 
-Two warnings ESPHome prints for these boards are expected and harmless:
-GPIO5 and GPIO12 are strapping pins, sampled only at reset, and the boards
-wire them to the RC522 chip select and the external-power sense on purpose.
+The front panel buttons are not on GPIOs at all. They hang off the PCA9555PW
+expander (U9) at I2C address `0x20` (A0/A1/A2 grounded), on port 0:
 
-Pins marked "VERIFY" in a config - the rotary encoder on the RFID edition -
-are taken from commented-out blocks in the configs these replaced, and the rev F
-and rev H pin tables disagree about them. Check the schematic for your board
-before enabling those features.
+| Expander input | U9 pin | Net |
+|---|---|---|
+| 0 | 4 | BTN_5 |
+| 1 | 5 | BTN_4 |
+| 2 | 6 | BTN_3 |
+| 3 | 7 | BTN_2 |
+| 4 | 8 | BTN_1 |
+| 5 | 9 | R_BTN - the rotary encoder's push button |
+
+Port 1 (IO1_0..IO1_7) is unused. Note that `BTN_n` runs backwards against
+the input index, which is why the entities are named after the net rather than
+the index.
+
+The rotary encoder is the one place where the config deliberately disagrees with
+the schematic: `rotary_a_pin` is GPIO34 and `rotary_b_pin` is GPIO35, the opposite
+of the `R_A`/`R_B` labels. ESPHome's `pin_a`/`pin_b` determine which direction of
+rotation counts as clockwise, so this pairing is the one that makes a clockwise
+turn raise the volume - confirmed on hardware. Matching the labels instead just
+inverts it.
+
+Two warnings ESPHome prints for these boards are expected and harmless: GPIO5 and
+GPIO12 are strapping pins, sampled only at reset, and the boards use them for the
+RC522 chip select and the charger standby line on purpose.
+
+### Rebuilding this table
+
+[tools/easyeda-netlist.py](tools/easyeda-netlist.py) turns an EasyEDA schematic
+JSON export into a netlist:
+
+```bash
+python3 tools/easyeda-netlist.py ../../hardware/loud-esp-rfid-edition/rev-g/SCH_*.json \
+  | grep -A4 '^NET I2C'
+```
+
+EasyEDA stores no net assignments - connectivity is geometric - so the script
+rebuilds it from wires, pin dots, junction markers and net labels. Worth reaching
+for before trusting any pin that a config comments as unverified. The PDF export
+is no use for this: its text is outlined vectors, so nothing can read the labels
+out of it.
 
 ## Legacy configs
 

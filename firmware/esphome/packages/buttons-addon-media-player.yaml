@@ -1,0 +1,23 @@
+# ============================================================
+# Buttons - media player addon
+# ============================================================
+# Binds the encoder's push button to play/pause. Kept separate
+# from buttons-expander.yaml because that package is also used by
+# the Snapcast build, which has no ESPHome media player to act on -
+# a `media_player.toggle` in the shared package would not compile
+# there.
+#
+# The five panel buttons (BTN_1..BTN_5) are deliberately left
+# unbound: which enclosure button carries which net is read off the
+# log (see buttons-expander.yaml), and what each should do is a user
+# decision, so they belong in Home Assistant automations or in an
+# extend block of your own.
+#
+# Dependencies: buttons-expander.yaml (encoder_button),
+#               sendspin.yaml (external_media_player)
+# ============================================================
+
+binary_sensor:
+  - id: !extend encoder_button
+    on_press:
+      - media_player.toggle: external_media_player

@@ -1,37 +1,27 @@
 # ============================================================
 # Monitoring - Charger status (optional)
 # ============================================================
-# The two status lines of the on-board charger: whether external
-# power is present and whether the cell is being charged. Both are
-# active-low open-drain outputs on the charger IC, hence
-# `inverted: true`.
+# The two status lines of the on-board Li-Ion charger (U4):
 #
-# No internal pull-up is configured: on the classic ESP32 the
-# GPIO34-39 pads have none to offer, and the board carries external
-# pull-ups for these lines. Pulled high by the board = idle.
+#   CHRG#  (U4 pin 7) -> charging_pin        a charge cycle is running
+#   STDBY# (U4 pin 6) -> charge_standby_pin  charge finished / standby
 #
-# Pins are revision-specific and NOT wired on every board - check
-# the schematic for your revision before enabling this, and expect
-# a stuck reading rather than an error if the line is absent.
+# Both are open-drain outputs, active low, each with a 10K pull-up
+# to 3V3 on the board - hence `inverted: true` and no internal
+# pull-up (on the RFID Edition these land on GPIO39 and GPIO12, and
+# GPIO34-39 have no internal pull resistors to offer anyway).
+#
+# Reading both is what distinguishes the three charger states:
+# charging, charged-and-on-external-power, and running from the
+# battery with no charger input.
 #
 # Requires substitutions:
 #   - friendly_name
-#   - ext_power_pin
 #   - charging_pin
+#   - charge_standby_pin
 # ============================================================
 
 binary_sensor:
-  - platform: gpio
-    id: ext_power
-    name: "${friendly_name} External Power"
-    device_class: plug
-    entity_category: diagnostic
-    pin:
-      number: ${ext_power_pin}
-      inverted: true
-      mode:
-        input: true
-
   - platform: gpio
     id: battery_charging
     name: "${friendly_name} Battery Charging"
@@ -39,6 +29,17 @@ binary_sensor:
     entity_category: diagnostic
     pin:
       number: ${charging_pin}
+      inverted: true
+      mode:
+        input: true
+
+  - platform: gpio
+    id: charge_complete
+    name: "${friendly_name} Charge Complete"
+    icon: mdi:battery-check
+    entity_category: diagnostic
+    pin:
+      number: ${charge_standby_pin}
       inverted: true
       mode:
         input: true
