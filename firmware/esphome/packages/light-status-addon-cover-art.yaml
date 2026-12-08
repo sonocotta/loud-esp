@@ -1,0 +1,81 @@
+# ============================================================
+# Light - colour the status bar from the album art
+# ============================================================
+# Asks the Sendspin server for a small copy of the album art of the
+# track that is playing, decodes it on the device, and hands its
+# dominant colour to light-status.yaml, which shows it as the "playing"
+# colour of the bar. Without this package that state falls back to the
+# idle yellow and only the wave tells you something is playing.
+#
+# Why a picture for one colour: Sendspin has a colour role - the server
+# derives a palette from the audio and sends it - but ESPHome does not
+# compile it into the client, so there is nothing to subscribe to. See
+# cover_color.h, which also explains how the colour is picked out of
+# the frame (a weighted hue histogram, not an average, which would turn
+# every cover to mud).
+#
+# Cost, which is why this is a package of its own and not part of
+# light-status.yaml: one 64x64 RGB565 frame buffer (8 KB) and the JPEG
+# decoder (~20 KB), both of which land in PSRAM, plus the artwork role
+# on the wire and a decode per track. On the classic ESP32 the audio
+# pipeline is the tight one, so if a board turns out to be short of
+# memory this is the first thing to drop: set `enable_cover_art` to
+# "false" in the board config.
+#
+# The frame is never displayed - this board has no screen - so it is
+# requested at 64x64 rather than at any panel's size. That is plenty
+# for a hue: cover_color.h samples it every ${led_cover_art_step}
+# pixels on both axes.
+#
+# Dependencies: light-status.yaml (the led_cover_* globals it writes),
+#               sendspin.yaml or sendspin-no-light.yaml (the hub)
+# Optional substitutions:
+#   - led_cover_art_size (default 64, the frame asked of the server)
+#   - led_cover_art_step (default 2, sampling stride in pixels)
+# ============================================================
+
+substitutions:
+  led_cover_art_size: "64"
+  led_cover_art_step: "2"
+
+esphome:
+  includes:
+    - ../packages/cover_color.h
+
+# ESPHome's `image` component declares a dependency on `display`, which
+# a runtime image fed by the network does not actually have - nothing
+# here is ever drawn. An empty platform list is what satisfies the
+# dependency check; it declares no display and generates no device.
+display: []
+
+image:
+  - platform: sendspin
+    id: cover_art_slot
+    source: ALBUM
+    format: JPEG
+    type: RGB565
+    resize: ${led_cover_art_size}x${led_cover_art_size}
+    # No transition_image: nothing cross-fades here, so the slot only
+    # needs the one buffer the decoder writes into.
+    current_image:
+      id: cover_art
+    on_image_display:
+      - lambda: |-
+          // White when the artwork carries no hue at all, which is a real
+          // answer for a black-and-white cover rather than a failure
+          cover_color::Rgb colour{1.0f, 1.0f, 1.0f};
+          if (!cover_color::dominant(id(cover_art), ${led_cover_art_step}, colour))
+            ESP_LOGD("light_status", "Cover art has no dominant hue, using white");
+          ESP_LOGD("light_status", "Bar colour from cover art: %.0f, %.0f, %.0f", colour.r * 255.0f,
+                   colour.g * 255.0f, colour.b * 255.0f);
+          id(led_cover_r) = colour.r;
+          id(led_cover_g) = colour.g;
+          id(led_cover_b) = colour.b;
+          id(led_have_cover) = true;
+    # Playback stopped, or the new track has no artwork: back to the
+    # idle colour. The frame itself is left alone - it stays valid, but
+    # it is no longer what is playing.
+    on_image_clear:
+      - globals.set:
+          id: led_have_cover
+          value: 'false'

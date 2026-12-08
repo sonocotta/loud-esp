@@ -1,0 +1,159 @@
+# ============================================================
+# Deep sleep after an idle period (optional)
+# ============================================================
+# The RFID Edition runs off a LiPo cell, and an ESP32 that holds a
+# Wi-Fi association is the whole power budget. This puts the chip into
+# deep sleep once nothing has happened for ${sleep_after}; turning the
+# rotary encoder wakes it.
+#
+# OFF BY DEFAULT. "Sleep Enabled" starts off and the device never
+# sleeps until it is switched on in Home Assistant, because sleeping is
+# not free: a sleeping speaker is gone from Home Assistant and from
+# Music Assistant's group, and coming back takes a boot plus a Wi-Fi
+# and a server handshake - the LED bar shows that as its connection
+# progress. On USB power there is no reason to pay that.
+#
+# What counts as idle: nothing playing, nothing being announced, and no
+# turn of the encoder, for ${sleep_after}. The timer is restarted by a
+# turn of the encoder and by playback stopping or pausing, and the
+# conditions are checked again when it expires, so the device cannot
+# fall asleep mid-track. A tag read or a button press that starts
+# playback restarts it through the media player.
+#
+# WAKE-UP IS THE ENCODER'S A PHASE and nothing else. ext0 takes one
+# pin, and of the inputs this board has only GPIO34/GPIO35 (the
+# encoder's two phases) are RTC pins that rest high and can be pulled
+# low by hand - the panel buttons and the encoder's own push button
+# arrive through the I2C expander, which is powered down and cannot
+# wake anything. Turning the knob either way drags phase A low for part
+# of the detent, which is the wake-up. The first detent after a wake-up
+# is spent waking, so it does not also change the volume.
+#
+# "Phase A" here is `rotary_a_pin`, whichever phase the board config
+# put there - on rev G that is GPIO34, the schematic's R_B. Either
+# phase works; see the A/B note in rotary-encoder.yaml.
+#
+# If the encoder happens to rest at a position where phase A is already
+# low, `KEEP_AWAKE` postpones the sleep rather than sleeping into an
+# immediate wake-up; the next turn settles it.
+#
+# Dependencies: rotary-encoder.yaml (volume_encoder, and the A pin this
+#                 shares with it - see rotary_a_pin_shared below)
+#               sendspin.yaml or sendspin-no-light.yaml
+#                 (external_media_player)
+#               amp-switch.yaml (enable_amp)
+#               an `ota:` platform with id ota_esphome
+# Requires substitutions:
+#   - rotary_a_pin
+#   - rotary_a_pin_shared: "true" when rotary-encoder.yaml is included
+#     too, so both uses of the A pin declare the sharing. ESPHome
+#     rejects `allow_other_uses` on a pin that is only used once, so it
+#     cannot simply be left on.
+# Optional substitutions:
+#   - sleep_after (default 5min)
+#   - sleep_settle_time (default 250ms)
+# ============================================================
+
+substitutions:
+  sleep_after: 5min
+  # Time between the last thing switched off and the chip stopping.
+  # The LED bar needs a strip write to go dark (sleep-addon-led.yaml) -
+  # WS2812s hold their last colour for as long as they have power, so
+  # a bar that is not blanked here stays lit all night.
+  sleep_settle_time: 250ms
+  rotary_a_pin_shared: "false"
+
+deep_sleep:
+  id: deep_sleep_control
+  # No sleep_duration and no run_duration: the device sleeps when it is
+  # told to and wakes on the pin, not on a schedule.
+  wakeup_pin:
+    number: ${rotary_a_pin}
+    allow_other_uses: ${rotary_a_pin_shared}
+    # Phase A rests high on the board's external pull-up, so the
+    # wake-up is it going low
+    inverted: true
+  wakeup_pin_mode: KEEP_AWAKE
+
+switch:
+  - platform: template
+    id: sleep_enabled
+    name: "Sleep Enabled"
+    icon: mdi:sleep
+    entity_category: config
+    optimistic: true
+    # Battery powered, but plugged in as often as not: opt in to
+    # sleeping, don't opt out
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - script.execute: sleep_timer
+    on_turn_off:
+      - script.stop: sleep_timer
+
+esphome:
+  on_boot:
+    - priority: -100
+      then:
+        - script.execute: sleep_timer
+
+script:
+  # Restarted by anything that counts as activity. Expiring is not
+  # enough on its own: the conditions are what decide, and if they say
+  # no, the next activity starts the window again.
+  - id: sleep_timer
+    mode: restart
+    then:
+      - delay: ${sleep_after}
+      - if:
+          condition:
+            - switch.is_on: sleep_enabled
+            - not:
+                media_player.is_playing: external_media_player
+            - not:
+                media_player.is_announcing: external_media_player
+          then:
+            - script.execute: sleep_now
+
+  - id: sleep_now
+    mode: single
+    then:
+      - logger.log:
+          level: INFO
+          format: "Idle for ${sleep_after}, going to sleep - turn the knob to wake"
+      - script.execute: sleep_prepare
+      - delay: ${sleep_settle_time}
+      - deep_sleep.enter: deep_sleep_control
+
+  # Everything that has to be left in a sane state before the power
+  # goes. Packages add to this by extending it, which is how
+  # sleep-addon-led.yaml blanks the bar; the amplifiers are switched
+  # off here because their enable pin is a plain GPIO that would hold
+  # its level through the sleep.
+  - id: sleep_prepare
+    then:
+      - switch.turn_off: enable_amp
+
+ota:
+  # An update started while the device was about to sleep would be cut
+  # off in the middle. Deep sleep stays blocked after this: the device
+  # reboots at the end of an update either way.
+  - id: !extend ota_esphome
+    on_begin:
+      - deep_sleep.prevent: deep_sleep_control
+
+# Activity. The encoder is the one input that is not behind the I2C
+# expander, and playback stopping or pausing is when the idle window
+# should start over.
+sensor:
+  - id: !extend volume_encoder
+    on_clockwise:
+      - script.execute: sleep_timer
+    on_anticlockwise:
+      - script.execute: sleep_timer
+
+media_player:
+  - id: !extend external_media_player
+    on_idle:
+      - script.execute: sleep_timer
+    on_pause:
+      - script.execute: sleep_timer

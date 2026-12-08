@@ -24,17 +24,20 @@
 #
 # Press each one and read the log to map them to the enclosure.
 #
-# No actions are bound here. Bind them in Home Assistant
-# automations (nothing to reflash when you change your mind), or
-# extend a sensor from the board config:
+# No actions are bound here, so the Snapcast build - which has no
+# ESPHome media player to act on - can use this package unchanged.
+# On the Sendspin build `buttons-addon-media-player.yaml` binds all
+# six to the transport of the Sendspin group: mute, previous,
+# play/pause, next and loop mode, plus play/pause on the encoder.
+#
+# For anything else, bind it in a Home Assistant automation (nothing
+# to reflash when you change your mind), or extend a sensor from the
+# board config:
 #
 #   binary_sensor:
 #     - id: !extend button_btn_1
 #       on_press:
-#         - media_player.volume_up: external_media_player
-#
-# `buttons-addon-media-player.yaml` does exactly that for the
-# encoder button.
+#         - media_player.volume_up: sendspin_group_media_player
 #
 # ACTIVE LOW: each switch pulls its input to ground against the
 # board's external 10K pull-up, so every pin is `inverted: true`.

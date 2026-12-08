@@ -6,6 +6,13 @@
 # as a synchronized multi-room speaker; Home Assistant sees the
 # scanned tags as `tag_scanned` events and decides what to play.
 #
+# The board has no screen, so the RGB bar is the display:
+# light-status.yaml renders the connection progress, the volume, tag
+# reads and the colour of the album art on it. The encoder drives the
+# Sendspin group - a turn is the group's volume, a click its play /
+# pause - and sleep.yaml can put the chip into deep sleep when the
+# battery is what is paying for the Wi-Fi.
+#
 # Board-specific pins live in the substitutions below, everything
 # else comes from ../packages. Optional hardware is picked by the
 # feature toggles: a toggle that is not "true" (case-insensitive)
@@ -36,6 +43,26 @@ substitutions:
                            # every revision
   enable_rotary: "true"    # rotary encoder A/B. Its BUTTON is on
                            # the expander, with enable_buttons
+  enable_cover_art: "true" # colour the LED bar from the album art
+                           # (needs enable_led; costs a 64x64 frame
+                           # buffer and the JPEG decoder, both in
+                           # PSRAM - drop it first if the board runs
+                           # short of memory)
+  enable_sleep: "true"     # deep sleep when idle, woken by the
+                           # encoder (needs enable_rotary). Compiled
+                           # in but switched OFF: see sleep.yaml
+
+  # The LED bar is the status display (light-status.yaml), so
+  # sendspin.yaml must not drive the same LED by hand for
+  # announcements - the bar shows those itself.
+  media_player_led_control: "false"
+
+  # Deep sleep wakes on the encoder's A phase, which rotary-encoder.yaml
+  # is also using. Both uses have to declare the sharing, and ESPHome
+  # rejects the declaration when the pin is used only once, so this
+  # follows the two toggles rather than being hard-coded.
+  rotary_a_pin_shared: ${ 'true' if (enable_rotary|string|lower == 'true'
+                                     and enable_sleep|string|lower == 'true') else 'false' }
 
   # ===== Board-Specific Pinouts =====
   # I2S audio (dual MAX98357A)
@@ -158,6 +185,14 @@ packages:
 
   led: !include ../packages/${ 'light' if enable_led|string|lower == 'true' else 'empty' }.yaml
   led_effects: !include ../packages/${ 'light-effects' if enable_effects|string|lower == 'true' else 'empty' }.yaml
+
+  # The bar as a status display, and the two sources it needs a
+  # package of its own for: the album art colour (an artwork slot and
+  # a JPEG decoder) and the tag reads (the RC522's triggers).
+  led_status: !include ../packages/${ 'light-status' if enable_led|string|lower == 'true' else 'empty' }.yaml
+  led_status_cover_art: !include ../packages/${ 'light-status-addon-cover-art' if (enable_led|string|lower == 'true' and enable_cover_art|string|lower == 'true') else 'empty' }.yaml
+  led_status_rfid: !include ../packages/${ 'light-status-addon-rfid' if (enable_led|string|lower == 'true' and enable_rfid|string|lower == 'true') else 'empty' }.yaml
+
   ir: !include ../packages/${ 'ir-receiver' if enable_ir|string|lower == 'true' else 'empty' }.yaml
 
   # SPI bus: declared once, shared by the RFID reader and the SD
@@ -179,6 +214,11 @@ packages:
   monitoring: !include ../packages/monitoring.yaml
   monitoring_wifi: !include ../packages/monitoring-wifi.yaml
 
+  # Deep sleep, and blanking the bar on the way out - WS2812s hold
+  # their last colour for as long as they have power.
+  sleep: !include ../packages/${ 'sleep' if enable_sleep|string|lower == 'true' else 'empty' }.yaml
+  sleep_led: !include ../packages/${ 'sleep-addon-led' if (enable_sleep|string|lower == 'true' and enable_led|string|lower == 'true') else 'empty' }.yaml
+
   # Guard: the ambient effects extend light.yaml's `rgb_front_led`,
   # so they cannot be built without it. Resolves to an empty mapping
   # unless the pair is inconsistent, in which case the undefined
@@ -186,3 +226,16 @@ packages:
   toggle_guard:
     ${ {} if not (enable_effects|string|lower == 'true' and enable_led|string|lower != 'true')
           else error_enable_effects_needs_enable_led }
+
+  # Same guard for the album art colour, which writes into
+  # light-status.yaml's globals and so needs the bar as well.
+  toggle_guard_cover_art:
+    ${ {} if not (enable_cover_art|string|lower == 'true' and enable_led|string|lower != 'true')
+          else error_enable_cover_art_needs_enable_led }
+
+  # And for sleep, whose only way back is the encoder: every other
+  # input on this board arrives through the I2C expander, which is
+  # powered down in deep sleep and cannot wake the chip.
+  toggle_guard_sleep:
+    ${ {} if not (enable_sleep|string|lower == 'true' and enable_rotary|string|lower != 'true')
+          else error_enable_sleep_needs_enable_rotary }

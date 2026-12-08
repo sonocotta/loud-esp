@@ -2,7 +2,15 @@
 # Rotary encoder (optional)
 # ============================================================
 # The A/B signals of the on-board EC11 encoder (SW1): rotation
-# changes the player volume.
+# changes the volume.
+#
+# WHICH VOLUME: the Sendspin group player, not this device's own one,
+# so a turn moves every speaker Music Assistant has grouped with this
+# one - the same thing the knob on a stereo does, and what the group
+# the device is in makes you expect. Turning the local player down
+# instead would quietly unbalance the group. With no group, Music
+# Assistant has only this player to apply it to, so a lone device
+# behaves as before.
 #
 # Its push button is NOT here. On the RFID Edition the encoder's
 # switch contact goes to the PCA9555 expander (input 5), not to a
@@ -18,20 +26,30 @@
 # Both candidate pins are input-only pads with no internal pull
 # resistors, so the encoder relies on the board's external ones.
 #
-# Dependencies: sendspin.yaml (external_media_player)
+# Dependencies: sendspin.yaml (sendspin_group_media_player)
 # Requires substitutions:
 #   - rotary_a_pin
 #   - rotary_b_pin
+# Optional substitutions:
+#   - rotary_a_pin_shared: "true" when something else claims the A pin
+#     as well. sleep.yaml does: it is the deep sleep wake-up pin.
+#     ESPHome rejects `allow_other_uses` on a pin that is used only
+#     once, so this cannot simply be left on.
 # ============================================================
+
+substitutions:
+  rotary_a_pin_shared: "false"
 
 sensor:
   - platform: rotary_encoder
     id: volume_encoder
     name: "Volume Encoder"
     internal: true
-    pin_a: ${rotary_a_pin}
+    pin_a:
+      number: ${rotary_a_pin}
+      allow_other_uses: ${rotary_a_pin_shared}
     pin_b: ${rotary_b_pin}
     on_clockwise:
-      - media_player.volume_up: external_media_player
+      - media_player.volume_up: sendspin_group_media_player
     on_anticlockwise:
-      - media_player.volume_down: external_media_player
+      - media_player.volume_down: sendspin_group_media_player
