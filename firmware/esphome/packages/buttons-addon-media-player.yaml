@@ -1,23 +1,210 @@
 # ============================================================
 # Buttons - media player addon
 # ============================================================
-# Binds the encoder's push button to play/pause. Kept separate
-# from buttons-expander.yaml because that package is also used by
-# the Snapcast build, which has no ESPHome media player to act on -
-# a `media_player.toggle` in the shared package would not compile
-# there.
+# The transport controls: the five front panel buttons and the
+# encoder's push button, all of them acting on the Sendspin GROUP
+# player rather than on this device's own one, so a press moves every
+# speaker Music Assistant has grouped with this one. That is what the
+# volume on the encoder does too (rotary-encoder.yaml), and what a
+# device sitting in a group makes you expect.
 #
-# The five panel buttons (BTN_1..BTN_5) are deliberately left
-# unbound: which enclosure button carries which net is read off the
-# log (see buttons-expander.yaml), and what each should do is a user
-# decision, so they belong in Home Assistant automations or in an
-# extend block of your own.
+#   BTN_1  mute / unmute the group
+#   BTN_2  previous track
+#   BTN_3  play / pause
+#   BTN_4  next track
+#   BTN_5  loop mode: off -> all -> one -> off
 #
-# Dependencies: buttons-expander.yaml (encoder_button),
-#               sendspin.yaml (external_media_player)
+#   encoder press   play / pause, the same as BTN_3
+#
+# WHICH PHYSICAL BUTTON IS WHICH is a silkscreen question, not a
+# config one: BTN_1..BTN_5 are schematic nets, and which cap in the
+# enclosure carries which net is read off the log (every press is
+# still logged with its net name - see buttons-expander.yaml). If the
+# caps come out in the wrong order, move the handlers below rather
+# than rewiring.
+#
+# Kept separate from buttons-expander.yaml because that package is
+# also used by the Snapcast build, which has no ESPHome media player
+# to act on - a `media_player.toggle` in the shared package would not
+# compile there.
+#
+# WHAT THE SERVER WILL TAKE. Pausing a group is always allowed.
+# Starting it again is not: after a stop, Music Assistant moves the
+# device into a group of its own that refuses "play", and the server
+# says so in the commands it advertises. When that is the case the
+# click falls back to this device's own player, which resumes whatever
+# was last streamed to it - that is a speaker's answer to a play
+# button, and better than a click that does nothing. Boards with a
+# screen send the resume to Home Assistant instead, where the entity
+# to resume can be named.
+#
+# Loop mode is the one control that needs to know where it already is,
+# so it follows the repeat mode and the repeat commands the server
+# reports, and says in the log when there is nothing it can do. Next
+# and previous are sent blind: a server that does not want them
+# ignores them, and that costs nothing.
+#
+# Dependencies: buttons-expander.yaml (button_btn_1..button_btn_5,
+#                 encoder_button),
+#               sendspin.yaml or sendspin-no-light.yaml
+#                 (sendspin_hub, both media players)
 # ============================================================
 
+esphome:
+  on_boot:
+    - then:
+        # The controller state is only ever pushed, and it is dropped with
+        # the connection, so what the server supports and where the repeat
+        # mode stands are tracked here rather than asked for.
+        - lambda: |-
+            id(sendspin_hub)->add_controller_state_callback([](const sendspin::ServerStateControllerObject &st) {
+              const auto &cmds = st.supported_commands;
+              auto has = [&](sendspin::SendspinControllerCommand command) {
+                return std::find(cmds.begin(), cmds.end(), command) != cmds.end();
+              };
+              id(sendspin_play_supported) = has(sendspin::SendspinControllerCommand::PLAY);
+              // One bit per repeat mode, indexed by the mode itself, so the
+              // cycle below can ask "will the server take this one?"
+              uint8_t supported = 0;
+              if (has(sendspin::SendspinControllerCommand::REPEAT_OFF))
+                supported |= 1 << 0;
+              if (has(sendspin::SendspinControllerCommand::REPEAT_ONE))
+                supported |= 1 << 1;
+              if (has(sendspin::SendspinControllerCommand::REPEAT_ALL))
+                supported |= 1 << 2;
+              id(sendspin_repeat_supported) = supported;
+              id(sendspin_repeat_mode) = (uint8_t) st.repeat;
+            });
+            id(sendspin_hub)->add_controller_state_clear_callback([]() {
+              id(sendspin_play_supported) = false;
+              id(sendspin_repeat_supported) = 0;
+              id(sendspin_repeat_mode) = 0;
+            });
+
+globals:
+  - id: sendspin_play_supported
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+
+  # SendspinRepeatMode as the protocol numbers it: 0 off, 1 one, 2 all
+  - id: sendspin_repeat_mode
+    type: uint8_t
+    restore_value: false
+    initial_value: '0'
+  # Bit per mode, 0 while nothing is connected
+  - id: sendspin_repeat_supported
+    type: uint8_t
+    restore_value: false
+    initial_value: '0'
+  # What the cycle settled on, or 255 for "nothing to send"
+  - id: sendspin_repeat_target
+    type: uint8_t
+    restore_value: false
+    initial_value: '255'
+
+script:
+  - id: sendspin_group_toggle
+    mode: single
+    then:
+      - if:
+          condition:
+            media_player.is_playing: sendspin_group_media_player
+          then:
+            - media_player.pause: sendspin_group_media_player
+          else:
+            - if:
+                condition:
+                  lambda: 'return id(sendspin_play_supported);'
+                then:
+                  - media_player.play: sendspin_group_media_player
+                else:
+                  - logger.log: "The group will not take play; resuming this speaker instead"
+                  - media_player.play: external_media_player
+
+  - id: sendspin_group_mute_toggle
+    mode: single
+    then:
+      - if:
+          condition:
+            media_player.is_muted: sendspin_group_media_player
+          then:
+            - media_player.unmute: sendspin_group_media_player
+          else:
+            - media_player.mute: sendspin_group_media_player
+
+  # Off -> all -> one -> off, the order a remote's loop button usually
+  # walks. Modes the server will not take are stepped over, so a server
+  # that offers only "repeat all" turns it on and off with the same
+  # button instead of getting stuck.
+  - id: sendspin_cycle_repeat
+    mode: single
+    then:
+      - lambda: |-
+          static const uint8_t CYCLE[3] = {0, 2, 1};  // off, all, one
+          id(sendspin_repeat_target) = 255;
+          int at = 0;
+          for (int i = 0; i < 3; i++) {
+            if (CYCLE[i] == id(sendspin_repeat_mode))
+              at = i;
+          }
+          for (int step = 1; step <= 3; step++) {
+            const uint8_t candidate = CYCLE[(at + step) % 3];
+            if (candidate == id(sendspin_repeat_mode))
+              break;  // all the way round: nothing else is on offer
+            if (id(sendspin_repeat_supported) & (1 << candidate)) {
+              id(sendspin_repeat_target) = candidate;
+              break;
+            }
+          }
+      - if:
+          condition:
+            lambda: 'return id(sendspin_repeat_target) == 255;'
+          then:
+            - logger.log:
+                level: INFO
+                format: "Loop mode is not available here (repeat commands offered: 0x%02x)"
+                args: ['id(sendspin_repeat_supported)']
+      - if:
+          condition:
+            lambda: 'return id(sendspin_repeat_target) == 0;'
+          then:
+            - logger.log: "Loop off"
+            - media_player.repeat_off: sendspin_group_media_player
+      - if:
+          condition:
+            lambda: 'return id(sendspin_repeat_target) == 1;'
+          then:
+            - logger.log: "Loop one track"
+            - media_player.repeat_one: sendspin_group_media_player
+      - if:
+          condition:
+            lambda: 'return id(sendspin_repeat_target) == 2;'
+          then:
+            - logger.log: "Loop the queue"
+            - media_player.repeat_all: sendspin_group_media_player
+
 binary_sensor:
+  - id: !extend button_btn_1
+    on_press:
+      - script.execute: sendspin_group_mute_toggle
+
+  - id: !extend button_btn_2
+    on_press:
+      - media_player.previous: sendspin_group_media_player
+
+  - id: !extend button_btn_3
+    on_press:
+      - script.execute: sendspin_group_toggle
+
+  - id: !extend button_btn_4
+    on_press:
+      - media_player.next: sendspin_group_media_player
+
+  - id: !extend button_btn_5
+    on_press:
+      - script.execute: sendspin_cycle_repeat
+
   - id: !extend encoder_button
     on_press:
-      - media_player.toggle: external_media_player
+      - script.execute: sendspin_group_toggle

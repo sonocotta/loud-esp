@@ -1,0 +1,357 @@
+# ============================================================
+# Light - the RGB bar as a status display
+# ============================================================
+# Turns the 12-LED bar into the device's only display. Everything it
+# shows is rendered by one addressable effect, "Status", from a handful
+# of globals; nothing drives the LEDs directly. That is what keeps the
+# states from fighting each other - an announcement cannot be half
+# overwritten by a volume change - and it is why every state below is a
+# priority, not a sequence:
+#
+#   1. Announcement   whole bar breathing cyan
+#   2. Connecting     progress bar: a third per stage, Wi-Fi (amber),
+#                     Home Assistant (blue), Music Assistant (violet).
+#                     Finished stages stay dimly lit, the one in
+#                     progress sweeps.
+#   3. Tag on reader  bar runs up to full in green and holds there,
+#                     then runs back down when the tag is lifted
+#                     (light-status-addon-rfid.yaml)
+#   4. Volume changed blue bar at the group's volume, for a moment -
+#                     red instead while the group is muted, which is the
+#                     only state where silence is not a fault
+#   5. Idle           static dim yellow
+#   6. Playing        the album art colour (needs
+#                     light-status-addon-cover-art.yaml, else the same
+#                     yellow) with a slow wave along the bar
+#
+# The bar is a normal ESPHome light, so Home Assistant still owns it:
+# its brightness slider scales everything here (the effect writes its
+# own dim levels, the light's brightness is applied on top), and
+# picking one of light-effects.yaml's ambient effects replaces the
+# status display until "Status" is selected again. `led_status_apply`
+# is the script that puts it back.
+#
+# Turning the light off in Home Assistant stops the display, and
+# turning it on resumes it - but every boot turns it back on, because a
+# status display that a board comes up without is no use. If the bar
+# has to stay dark, that is a Home Assistant automation on startup, or
+# this package left out.
+#
+# Dependencies: light.yaml (rgb_front_led),
+#               sendspin.yaml or sendspin-no-light.yaml
+#               (sendspin_hub, both media players, announcement_triggered)
+# Set `media_player_led_control: "false"` in the board config: the
+# announcement indicator in sendspin.yaml drives the same LED by hand
+# and would fight the effect. Announcements are state 1 above instead.
+#
+# Requires substitutions:
+#   - num_leds (from the board config, via light.yaml)
+# Optional substitutions: every colour and level below. Colours are
+# written as "r, g, b" because they are pasted straight into a
+# C++ Color(...) constructor; levels are 0..1 multipliers of them.
+# ============================================================
+
+substitutions:
+  # Brightness the light is turned on at when the status effect takes
+  # over. The effect dims its own output, so this is left at full and
+  # the Home Assistant slider is free to act as a master dimmer.
+  led_status_brightness: "100%"
+  # Frame rate of the whole display. 50ms is smooth enough for the
+  # sweeps and still only 20 strip writes a second.
+  led_status_update: 50ms
+
+  # Idle: dim, warm, and static - it has to be liveable in a dark room
+  led_idle_rgb: "255, 170, 30"
+  led_idle_level: "0.12"
+
+  # Playing: the cover art colour (or the idle colour when there is
+  # none), swelling slowly along the bar
+  led_play_level: "0.35"
+  led_play_wave_period: "6000"   # ms for one pass of the wave
+  led_play_wave_spread: "0.55"   # radians of phase between LEDs
+  led_play_wave_depth: "0.45"    # 0 = no wave, 1 = down to black
+
+  # Bars (volume, tag): how bright, and how much is left in the
+  # LEDs past the mark so the bar reads as a scale and not as a gap
+  led_bar_level: "0.75"
+  led_bar_trace: "0.04"
+
+  led_volume_rgb: "0, 40, 255"
+  led_mute_rgb: "255, 0, 0"
+  led_volume_hold: "1600"        # ms the volume stays on screen
+
+  led_tag_rgb: "0, 255, 60"
+  led_tag_sweep: "350"           # ms for the green bar to fill, and to empty
+
+  led_announce_rgb: "0, 200, 255"
+  led_announce_level: "0.55"
+
+  # Connecting: one third of the bar per stage
+  led_connect_wifi_rgb: "255, 120, 0"
+  led_connect_api_rgb: "0, 160, 255"
+  led_connect_ma_rgb: "190, 60, 255"
+  led_connect_level: "0.55"
+  led_connect_done_level: "0.10"  # stages already up
+  led_connect_sweep: "900"        # ms per sweep of the active stage
+  led_connect_poll: 250ms
+
+esphome:
+  on_boot:
+    - then:
+        # Music Assistant is reached through the Sendspin server, and the
+        # hub reports that connection only by callback: one when the
+        # server's state arrives, one when it is dropped again.
+        - lambda: |-
+            id(sendspin_hub)->add_controller_state_callback(
+                [](const sendspin::ServerStateControllerObject &) { id(sendspin_connected) = true; });
+            id(sendspin_hub)->add_controller_state_clear_callback([]() { id(sendspin_connected) = false; });
+    - priority: -100
+      then:
+        # After the light has restored its own state, so this wins
+        - script.execute: led_status_apply
+
+globals:
+  - id: sendspin_connected
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+
+  # 0 = everything is up, 1 = Wi-Fi, 2 = Home Assistant, 3 = Music
+  # Assistant. Starts at 1, which is true the moment the chip boots.
+  - id: led_connect_stage
+    type: uint8_t
+    restore_value: false
+    initial_value: '1'
+
+  # 0 = none, 1 = volume, 2 = tag on the reader, 3 = tag lifted.
+  # 1 and 3 expire on their own; 2 holds until the tag is lifted.
+  - id: led_overlay
+    type: uint8_t
+    restore_value: false
+    initial_value: '0'
+  - id: led_overlay_since
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+
+  # Dominant cover art colour, normalised so the strongest channel is
+  # 1.0; written by light-status-addon-cover-art.yaml
+  - id: led_have_cover
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+  - id: led_cover_r
+    type: float
+    restore_value: false
+    initial_value: '1.0f'
+  - id: led_cover_g
+    type: float
+    restore_value: false
+    initial_value: '1.0f'
+  - id: led_cover_b
+    type: float
+    restore_value: false
+    initial_value: '1.0f'
+
+  # Last volume and mute state seen on the group player. A negative
+  # volume means "not seen yet", so the state the player reports at
+  # boot does not flash the volume bar.
+  - id: led_last_volume
+    type: float
+    restore_value: false
+    initial_value: '-1.0f'
+  - id: led_last_muted
+    type: int8_t
+    restore_value: false
+    initial_value: '-1'
+
+light:
+  - id: !extend rgb_front_led
+    effects:
+      - addressable_lambda:
+          name: Status
+          update_interval: ${led_status_update}
+          lambda: |-
+            const int n = it.size();
+            if (n <= 0)
+              return;
+            const uint32_t now = millis();
+
+            auto scaled = [](Color colour, float level) {
+              level = clamp(level, 0.0f, 1.0f);
+              return Color((uint8_t) (colour.r * level), (uint8_t) (colour.g * level),
+                           (uint8_t) (colour.b * level));
+            };
+
+            // A bar filled to `frac` of its length: whole LEDs below the mark at
+            // `level`, the LED the mark falls inside scaled to the remainder, and
+            // the rest left with a trace of colour so the scale stays readable.
+            auto bar = [&](float frac, Color colour, float level) {
+              const float lit = clamp(frac, 0.0f, 1.0f) * n;
+              for (int i = 0; i < n; i++) {
+                const float fill = clamp(lit - i, 0.0f, 1.0f);
+                it[i] = scaled(colour, level * (${led_bar_trace} + (1.0f - ${led_bar_trace}) * fill));
+              }
+            };
+
+            // 1. An announcement outranks everything else: it is the one thing
+            //    happening that the person in the room did not start.
+            if (id(announcement_triggered)) {
+              it.all() = scaled(Color(${led_announce_rgb}),
+                                ${led_announce_level} * (0.6f + 0.4f * sinf(now / 300.0f)));
+              return;
+            }
+
+            // 2. Coming up, a third of the bar per stage. Each stage keeps its
+            //    own third dimly lit once it is up, so the bar fills left to
+            //    right as the device comes online.
+            if (id(led_connect_stage) != 0) {
+              const Color stages[3] = {Color(${led_connect_wifi_rgb}), Color(${led_connect_api_rgb}),
+                                       Color(${led_connect_ma_rgb})};
+              const int active = id(led_connect_stage) - 1;
+              const float span = n / 3.0f;
+              const float head = fmodf(now / (float) ${led_connect_sweep}, 1.0f) * span;
+              for (int i = 0; i < n; i++) {
+                int stage = (int) (i / span);
+                if (stage > 2)  // a bar whose length is not a multiple of three
+                  stage = 2;
+                float level = 0.0f;
+                if (stage < active) {
+                  level = ${led_connect_done_level};
+                } else if (stage == active) {
+                  // Brightest at the head, trailing off behind it
+                  const float behind = head - (i - stage * span);
+                  if (behind >= 0.0f)
+                    level = ${led_connect_level} * (1.0f - behind / span);
+                }
+                it[i] = scaled(stages[stage], level);
+              }
+              return;
+            }
+
+            // 3. and 4. Overlays. Both expire here rather than on a timer, so
+            //    the bar cannot be left stuck in one of them.
+            switch (id(led_overlay)) {
+              case 1: {  // volume, or the mute that has just been toggled
+                if (now - id(led_overlay_since) < ${led_volume_hold}) {
+                  const Color colour = id(sendspin_group_media_player).is_muted() ? Color(${led_mute_rgb})
+                                                                                  : Color(${led_volume_rgb});
+                  // Still drawn at the volume level when muted: where the
+                  // volume stands is the thing you want to know next
+                  bar(id(sendspin_group_media_player).volume, colour, ${led_bar_level});
+                  return;
+                }
+                id(led_overlay) = 0;
+                break;
+              }
+              case 2: {  // tag on the reader: fill, then hold until it is lifted
+                const float t = (now - id(led_overlay_since)) / (float) ${led_tag_sweep};
+                bar(t, Color(${led_tag_rgb}), ${led_bar_level});
+                return;
+              }
+              case 3: {  // tag lifted: empty, then hand the bar back
+                const float t = (now - id(led_overlay_since)) / (float) ${led_tag_sweep};
+                if (t < 1.0f) {
+                  bar(1.0f - t, Color(${led_tag_rgb}), ${led_bar_level});
+                  return;
+                }
+                id(led_overlay) = 0;
+                break;
+              }
+            }
+
+            // 5. and 6. The resting state: dim yellow, or the cover art colour
+            //    with a wave while this speaker is actually playing.
+            const bool playing =
+                id(external_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING;
+            Color base = Color(${led_idle_rgb});
+            float level = ${led_idle_level};
+            if (playing) {
+              level = ${led_play_level};
+              if (id(led_have_cover))
+                base = Color((uint8_t) (id(led_cover_r) * 255.0f), (uint8_t) (id(led_cover_g) * 255.0f),
+                             (uint8_t) (id(led_cover_b) * 255.0f));
+            }
+            for (int i = 0; i < n; i++) {
+              float v = level;
+              if (playing) {
+                const float phase = now * (6.2832f / ${led_play_wave_period}) + i * ${led_play_wave_spread};
+                v *= 1.0f - ${led_play_wave_depth} * (0.5f - 0.5f * sinf(phase));
+              }
+              it[i] = scaled(base, v);
+            }
+
+# Volume and mute are read off the group player rather than off the
+# encoder or the mute button, so a change made from Music Assistant or
+# the Home Assistant app shows on the bar too - and so neither
+# rotary-encoder.yaml nor buttons-addon-media-player.yaml needs to know
+# anything about LEDs.
+media_player:
+  - id: !extend sendspin_group_media_player
+    on_state:
+      - lambda: |-
+          const float volume = id(sendspin_group_media_player).volume;
+          const bool muted = id(sendspin_group_media_player).is_muted();
+          const bool first = id(led_last_volume) < 0.0f;
+          const bool changed = fabsf(volume - id(led_last_volume)) > 0.001f ||
+                               muted != (id(led_last_muted) == 1);
+          id(led_last_volume) = volume;
+          id(led_last_muted) = muted ? 1 : 0;
+          // Not for the other state changes this trigger also fires on,
+          // not for the state the player reports at boot, and not over a
+          // tag that is sitting on the reader
+          if (!changed || first || id(led_overlay) == 2)
+            return;
+          id(led_overlay) = 1;
+          id(led_overlay_since) = millis();
+
+# Which stage the connection display shows. Written lowest priority
+# first, so the last `if` that matches wins.
+interval:
+  - interval: ${led_connect_poll}
+    then:
+      - globals.set:
+          id: led_connect_stage
+          value: '0'
+      - if:
+          condition:
+            lambda: 'return !id(sendspin_connected);'
+          then:
+            - globals.set:
+                id: led_connect_stage
+                value: '3'
+      - if:
+          condition:
+            not:
+              api.connected:
+          then:
+            - globals.set:
+                id: led_connect_stage
+                value: '2'
+      - if:
+          condition:
+            not:
+              wifi.connected:
+          then:
+            - globals.set:
+                id: led_connect_stage
+                value: '1'
+      # Playing beats all of it: once audio is coming out, a dropped
+      # Home Assistant connection is not worth taking the bar over.
+      - if:
+          condition:
+            media_player.is_playing: external_media_player
+          then:
+            - globals.set:
+                id: led_connect_stage
+                value: '0'
+
+script:
+  # Hands the bar back to the status display: called at boot, and the way
+  # back after an ambient effect from light-effects.yaml has been picked.
+  - id: led_status_apply
+    then:
+      - light.turn_on:
+          id: rgb_front_led
+          brightness: ${led_status_brightness}
+          effect: Status

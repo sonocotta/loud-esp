@@ -1,0 +1,40 @@
+# ============================================================
+# Light - tag reads on the status bar
+# ============================================================
+# The green progress bar of light-status.yaml, wired to the RC522:
+# presenting a tag runs the bar up to full and holds it there while the
+# tag stays on the reader, lifting it runs the bar back down and hands
+# the display back to whatever it was showing before - the album art
+# colour if the tag started playback, the idle yellow if it did not.
+#
+# That is deliberately local feedback: nothing here waits for Home
+# Assistant to confirm the `tag_scanned` event, so the bar fills even
+# when the automation behind the tag is broken or the network is down.
+# It says "the reader saw this tag", not "something played".
+#
+# The RC522 reports each tag once - it polls every `rfid_update_interval`
+# but only fires `on_tag` when the UID it sees changes - so the fill runs
+# once per tag and then holds. The guard on it is for the other case: a
+# second tag presented while the first is still on the reader leaves the
+# bar where it is rather than starting the fill again. A missed poll
+# looks like a lift and a fresh read, which is what it is, and the bar
+# says so.
+#
+# Dependencies: light-status.yaml (the overlay globals),
+#               rfid-rc522.yaml (rfid_reader)
+# ============================================================
+
+rc522_spi:
+  - id: !extend rfid_reader
+    on_tag:
+      then:
+        - lambda: |-
+            if (id(led_overlay) == 2)
+              return;
+            id(led_overlay) = 2;
+            id(led_overlay_since) = millis();
+    on_tag_removed:
+      then:
+        - lambda: |-
+            id(led_overlay) = 3;
+            id(led_overlay_since) = millis();

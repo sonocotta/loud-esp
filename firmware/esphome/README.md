@@ -11,6 +11,9 @@ RGB LED, IR receiver, TFT, RFID reader.
 - [Players: Sendspin and Snapcast](#players-sendspin-and-snapcast)
 - [Feature toggles](#feature-toggles)
 - [Packages](#packages)
+- [Front panel buttons](#front-panel-buttons)
+- [The LED bar as a display](#the-led-bar-as-a-display)
+- [Sleep](#sleep)
 - [RFID tags](#rfid-tags)
 - [Secrets](#secrets)
 - [VS Code tasks](#vs-code-tasks)
@@ -75,7 +78,7 @@ pick the wrong board.
 |---|---|---|---|
 | `loud-esp/loud-esp-sendspin.yaml` | Loud-ESP, full size | Sendspin | I2S audio, RGB LED, IR receiver, ILI9341 TFT; XPT2046 touch and battery sense available via toggles |
 | `loud-esp-mini/loud-esp-mini-sendspin.yaml` | Loud-ESP Mini | Sendspin | I2S audio, RGB LED; battery sense via toggle |
-| `loud-esp-rfid-edition/loud-esp-rfid-sendspin.yaml` | Loud-ESP RFID Edition | Sendspin | I2S audio, speaker power switch, 12-LED RGB bar with ambient effects, IR receiver, RC522 RFID reader; rotary encoder, battery and charger sense available via toggles |
+| `loud-esp-rfid-edition/loud-esp-rfid-sendspin.yaml` | Loud-ESP RFID Edition | Sendspin | I2S audio, speaker power switch, 12-LED RGB bar as a [status display](#the-led-bar-as-a-display) (plus the ambient effects), IR receiver, RC522 RFID reader, [five transport buttons](#front-panel-buttons) and a rotary encoder on the Sendspin group, [deep sleep](#sleep); battery and charger sense available via toggles |
 | `loud-esp-rfid-edition/loud-esp-rfid-snapclient.yaml` | Loud-ESP RFID Edition | Snapcast client | Same hardware, joined to a Snapcast server instead |
 
 All four are built on the classic ESP32 (WROVER module: 16 MB flash, PSRAM),
@@ -136,7 +139,9 @@ Toggles that depend on each other are checked by a `toggle_guard` entry at the
 end of the `packages:` block. It resolves to an empty mapping when the
 combination is fine and to an undefined variable when it is not, so the build
 fails naming the conflict instead of dying somewhere inside a package. The RFID
-configs use one to catch `enable_effects` without `enable_led`.
+sendspin config uses three: `enable_effects` and `enable_cover_art` both need
+`enable_led`, and `enable_sleep` needs `enable_rotary`, because the encoder is
+the only input that can wake the chip.
 
 On the RFID Edition every toggle defaults to **on**: its pins were read off the
 rev G schematic export (see [Pin reference](#pin-reference)) and the build runs on
@@ -168,12 +173,18 @@ avoiding.
 | `amp-switch.yaml` | GPIO switch for the speaker/amp enable line |
 | `light.yaml` | WS2812 RGB LED or LED bar (`num_leds`) |
 | `light-effects.yaml` | Thunder / Ocean / Forest / Summer ambient effects |
+| `light-status.yaml` | The RGB bar as a [status display](#the-led-bar-as-a-display): connection, volume, tags, playback |
+| `light-status-addon-cover-art.yaml` | Colours the bar from the album art (Sendspin artwork slot + `cover_color.h`) |
+| `light-status-addon-rfid.yaml` | The bar's green tag animation, wired to the RC522 |
 | `ir-receiver.yaml` | IR receiver, exposed to Home Assistant as an infrared entity |
 | `spi.yaml` | The shared SPI bus - include once, when any SPI device is used |
 | `rfid-rc522.yaml` | RC522 reader, tag logging and `tag_scanned` events |
 | `display-tft.yaml` | ILI9341 TFT: clock and playback state |
 | `touchscreen-xpt2046.yaml` | XPT2046 touch controller (logs touches only) |
-| `rotary-encoder.yaml` | Rotary encoder for volume, press for play/pause |
+| `rotary-encoder.yaml` | Rotary encoder: a turn is the Sendspin group's volume |
+| `buttons-addon-media-player.yaml` | The [front panel buttons](#front-panel-buttons) and the encoder press, on the Sendspin group |
+| `sleep.yaml` | [Deep sleep](#sleep) when idle, woken by the encoder |
+| `sleep-addon-led.yaml` | Blanks the RGB bar before sleeping - WS2812s hold their colour |
 | `monitoring-battery.yaml` | Battery voltage through the on-board divider |
 | `monitoring-charger.yaml` | External power present / charging status |
 | `empty.yaml` | The no-op "off" branch of a feature toggle |
@@ -212,6 +223,129 @@ To extend something another package declared, use `!extend` with its id - this
 is how `sendspin-addon-amp-unmute.yaml` adds playback handlers to the media
 player that `sendspin.yaml` created. ESPHome appends to lists when it merges
 packages, so an addon's actions run after the ones already there.
+
+## Front panel buttons
+
+On the RFID Edition the five panel buttons and the encoder's push button are
+transport controls for the **Sendspin group**, not for this one speaker - a
+press moves everything Music Assistant has grouped with it, which is also what
+the encoder's volume does.
+
+| Button | Action |
+|---|---|
+| BTN_1 | mute / unmute the group |
+| BTN_2 | previous track |
+| BTN_3 | play / pause |
+| BTN_4 | next track |
+| BTN_5 | loop mode: off → all → one → off |
+| encoder press | play / pause, the same as BTN_3 |
+
+`BTN_1`..`BTN_5` are schematic nets, and which cap in the enclosure carries
+which net is a silkscreen question. Press each one and read the log - every
+press is still logged with its net name and expander input:
+
+```
+[button] BTN_3 pressed (expander input 2)
+```
+
+If the caps come out in the wrong order, move the handlers in
+`buttons-addon-media-player.yaml` rather than rewiring.
+
+Three of these depend on what the server will accept. Pausing a group is always
+allowed; starting it again is not, because after a stop Music Assistant moves
+the device into a group of its own that refuses `play` - so play/pause falls
+back to this speaker's own player, which resumes whatever was last streamed to
+it. Loop mode follows the repeat mode the server reports and steps over modes it
+will not take, and says so in the log when there is nothing it can do. Next and
+previous are sent blind: a server that does not want them ignores them.
+
+A mute with nothing to show for it is indistinguishable from a fault, so the
+LED bar flashes the volume bar in red when the group is muted and in blue when
+it is not - from any source, the button, Music Assistant or the Home Assistant
+app. Loop mode has no indicator on the bar; the log and Music Assistant's own
+UI are where it shows.
+
+## The LED bar as a display
+
+The RFID Edition has no screen, so the 12-LED bar is the display. One
+addressable effect, **Status**, renders everything on it from a handful of
+globals - no package writes to the LEDs directly, which is what keeps a volume
+change from half-overwriting a tag read.
+
+| What | The bar shows |
+|---|---|
+| Connecting to Wi-Fi | first third of the bar sweeping amber |
+| Connecting to Home Assistant | first third dim, second third sweeping blue |
+| Connecting to Music Assistant | two thirds dim, last third sweeping violet |
+| Tag on the reader | green bar fills in ~350 ms and holds; empties again when the tag is lifted |
+| Volume changed | blue bar at the group's volume, for about 1.6 s - red while the group is muted |
+| Announcement playing | whole bar breathing cyan |
+| Playing | the album art colour, with a slow wave along the bar |
+| Idle | static dim yellow |
+
+They are a priority, not a sequence: an announcement wins over everything, then
+the connection stages, then a tag, then the volume, and the playing/idle colour
+is what is left. Each state ends on its own - nothing can leave the bar stuck
+in one.
+
+The three connection stages are one display, a third of the bar each, so a
+device coming up fills left to right and a stall is readable: a bar stuck
+sweeping its middle third means Wi-Fi is up and Home Assistant is not. Once
+audio is playing the connection display stands down, so a Home Assistant
+restart mid-track does not take the bar over.
+
+The bar is still a normal Home Assistant light. Its brightness slider scales
+everything above (the effect writes its own dim levels and the light's
+brightness is applied on top), and picking one of `light-effects.yaml`'s ambient
+effects replaces the status display until **Status** is selected again. Every
+colour and level is a substitution in `light-status.yaml`, so a bar that is too
+bright for a bedroom is a one-line change in the board config.
+
+### The album art colour
+
+`light-status-addon-cover-art.yaml` asks the Sendspin server for a 64x64 copy of
+the album art, decodes it on the device, and uses its dominant colour as the
+playing colour. The colour is a weighted hue histogram rather than an average,
+because averaging a whole cover turns every one of them to mud; `cover_color.h`
+explains the method and why Sendspin's own colour role cannot be used (ESPHome
+does not compile that role into the client).
+
+It is a separate package because it is the one part of the bar with a real
+memory cost: a frame buffer and a JPEG decoder, both in PSRAM, plus a decode per
+track. On the classic ESP32 the audio pipeline is what the heap is tight for, so
+if a board misbehaves this is the first thing to drop - set `enable_cover_art`
+to `"false"` and the playing state falls back to the idle yellow with the wave
+still running.
+
+## Sleep
+
+The RFID Edition runs off a LiPo cell, and an ESP32 holding a Wi-Fi association
+is most of the power budget. `sleep.yaml` puts the chip into deep sleep once
+nothing has happened for `sleep_after` (5 minutes by default).
+
+**It is off by default.** The **Sleep Enabled** switch starts off and the device
+never sleeps until it is switched on in Home Assistant, because sleeping is not
+free: a sleeping speaker is gone from Home Assistant and out of Music
+Assistant's group, and coming back costs a boot plus a Wi-Fi and a server
+handshake - which is what the bar's connection display is showing when it does.
+On USB power there is no reason to pay that.
+
+Idle means nothing playing, nothing being announced, and no turn of the encoder.
+The timer restarts on a turn of the knob and whenever playback stops or pauses,
+and the conditions are checked again when it expires, so the device cannot fall
+asleep mid-track. A tag read or a button press that starts playback restarts it
+through the media player. An OTA update blocks sleep for the rest of the run.
+
+**Only the encoder wakes it.** Deep sleep wakes on one RTC pin, and of this
+board's inputs only the encoder's two phases qualify: the panel buttons and the
+encoder's own push button arrive through the I2C expander, which is powered down
+and cannot wake anything. Turning the knob either way drags phase A low, which
+is the wake-up; that first detent is spent waking, so it does not also change
+the volume.
+
+On the way out the amplifiers are switched off and the bar is blanked -
+WS2812s hold their last colour for as long as they have power, so a bar that is
+not blanked stays lit all night.
 
 ## RFID tags
 
@@ -342,7 +476,7 @@ net names are the designer's own:
 | GPIO05 | SPI_CS | RC522 chip select (P1 pin 1, labelled SDA on the module) |
 | GPIO21 / GPIO27 | I2C_DATA / I2C_CLK | I2C bus, 10K pull-ups to 3V3 |
 | GPIO32 | PCA_INT | PCA9555 INT#, open-drain, 10K pull-up |
-| GPIO35 / GPIO34 | R_A / R_B | rotary encoder A/B (the configs map these to `pin_b`/`pin_a` - see below) |
+| GPIO35 / GPIO34 | R_A / R_B | rotary encoder A/B (the configs map these to `pin_b`/`pin_a` - see below). GPIO34 is also the [deep sleep](#sleep) wake-up pin |
 | GPIO36 (SENSOR_VP) | BAT_ADC | battery divider, R30 1M / R36 510K |
 | GPIO39 (SENSOR_VN) | BAT_CHRG | charger CHRG#, active low |
 | GPIO12 | BAT_POWR | charger STDBY#, active low |

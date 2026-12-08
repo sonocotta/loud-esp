@@ -1,0 +1,19 @@
+# ============================================================
+# Deep sleep - blank the RGB bar on the way out
+# ============================================================
+# WS2812s latch: they hold the last colour they were sent for as long
+# as they have power, and the bar's 5 V rail is not switched on this
+# board. Without this the bar would stay lit at whatever the status
+# display left behind for the whole sleep, which on a battery is worse
+# than not sleeping at all.
+#
+# sleep.yaml waits ${sleep_settle_time} after this runs, which is what
+# gives the strip write time to reach the LEDs.
+#
+# Dependencies: sleep.yaml (sleep_prepare), light.yaml (rgb_front_led)
+# ============================================================
+
+script:
+  - id: !extend sleep_prepare
+    then:
+      - light.turn_off: rgb_front_led
