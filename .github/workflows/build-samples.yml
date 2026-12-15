@@ -1,10 +1,22 @@
 name: Build Examples
 
-on:   
-  push: 
-    paths: 
-    - ./firmware
+# Only runs when an example changes; the ESPHome configs have their own
+# workflow. To check a change to this file itself, start it by hand.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'firmware/esp32-soundboard/**'
+      - 'firmware/test-audio/**'
+      - 'firmware/test-peripheral/**'
+      - 'firmware/test-visual/**'
   pull_request:
+    paths:
+      - 'firmware/esp32-soundboard/**'
+      - 'firmware/test-audio/**'
+      - 'firmware/test-peripheral/**'
+      - 'firmware/test-visual/**'
   workflow_dispatch:
 
 jobs:
